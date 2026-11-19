@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Tells the agent how to use its memory: the session notes the nightly
 // compaction writes to ~/memory. Chat runs also get ~/memory/INDEX.md, so the
@@ -15,7 +15,7 @@ const sessions = tilde(process.env.BARNABY_PI_SESSION_DIR ?? join(home, "session
 const guidance = (indexed: boolean) => `# Memory
 
 Notes from your past conversations are in \`~/memory/\`, one per conversation period. They are your memory. ${
-  indexed ? "The index at the end of this prompt lists them." : "`~/memory/INDEX.md` lists them."
+  indexed ? "The index below lists them." : "`~/memory/INDEX.md` lists them."
 }
 
 Check memory before answering whenever a message touches anything that might have history: a person, pet, place, event, plan, purchase, repair, reminder, or preference; "again", "last time", "like before", "that thing"; or a request where knowing past choices would change your answer. If an index line looks relevant, read that note. Otherwise \`rg -i\` the folder for names and keywords. Don't search for small talk or self-contained tasks.
@@ -42,7 +42,8 @@ export default function memoryIndex(pi: ExtensionAPI) {
       }
     }
 
-    const parts = [event.systemPrompt, guidance(index !== ""), index].filter(Boolean);
-    return { systemPrompt: `${parts.join("\n\n")}\n` };
+    event.systemPromptOptions.sections.memory = [guidance(index !== ""), index]
+      .filter(Boolean)
+      .join("\n\n");
   });
 }
