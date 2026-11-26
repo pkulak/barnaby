@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,7 @@ import (
 
 const (
 	voiceRequestTimeout        = 90 * time.Second
+	voiceShortcutTimeout       = 10 * time.Second
 	voiceResultTTL             = 5 * time.Minute
 	voiceMaxPending            = 5 // one active plus four queued
 	voiceMaxCompleted          = 256
@@ -341,6 +344,18 @@ func (v *VoiceService) submit(ctx context.Context, request VoiceRequest) (*voice
 		return call, err
 	}
 
+	if reply, handled := v.tryShortcut(ctx, request); handled {
+		v.complete(request.RequestID, VoiceResponse{Text: reply, Delivery: deliveryVoice})
+
+		return call, nil
+	}
+
+	if ctx.Err() != nil {
+		v.completeError(request.RequestID, &voiceError{Status: http.StatusRequestTimeout, Code: "cancelled", Message: "The request was cancelled."})
+
+		return call, nil //nolint:nilerr // the waiter receives the stored cancellation error
+	}
+
 	prompt := buildVoicePrompt(request)
 	if err := v.inbox.EnqueueVoice(ctx, request.RequestID, prompt); err != nil {
 		v.completeError(request.RequestID, &voiceError{Status: http.StatusInternalServerError, Code: "enqueue_failed", Message: "The voice request could not be queued."})
@@ -551,6 +566,83 @@ func (v *VoiceService) pruneLocked(now time.Time) {
 		}
 
 		delete(v.calls, oldestID)
+	}
+}
+
+func (v *VoiceService) tryShortcut(ctx context.Context, request VoiceRequest) (string, bool) {
+	if v.cfg.VoiceShortcutScript == "" {
+		return "", false
+	}
+
+	payload, err := json.Marshal(request)
+	if err != nil {
+		slog.Warn("voice shortcut: encoding request failed", "request_id", request.RequestID, "error", err)
+
+		return "", false
+	}
+
+	reply, handled, diag, err := runVoiceShortcut(ctx, v.cfg.VoiceShortcutScript, payload)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("voice shortcut failed, falling back to worker",
+				"request_id", request.RequestID,
+				"error", err,
+				"stderr", diag,
+			)
+		}
+
+		return "", false
+	}
+
+	if !handled {
+		if diag != "" {
+			slog.Debug("voice shortcut passed", "request_id", request.RequestID, "stderr", diag)
+		}
+
+		return "", false
+	}
+
+	slog.Info("voice shortcut handled",
+		"request_id", request.RequestID,
+		"device_id", request.Context.DeviceID,
+		"area_id", request.Context.AreaID,
+		"stderr", diag,
+	)
+
+	return reply, true
+}
+
+// runVoiceShortcut pipes a JSON VoiceRequest to script. Exit 0 means handled
+// with trimmed stdout as the spoken reply; exit 1 means fall through to the
+// voice worker; any other outcome is an error.
+func runVoiceShortcut(ctx context.Context, script string, payload []byte) (string, bool, string, error) {
+	shortcutCtx, cancel := context.WithTimeout(ctx, voiceShortcutTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(shortcutCtx, script)
+	cmd.Stdin = bytes.NewReader(payload)
+	// Don't wait forever on output pipes held open by a killed script's children.
+	cmd.WaitDelay = time.Second
+
+	var stdout, stderr bytes.Buffer
+
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	diag := strings.TrimSpace(stderr.String())
+
+	var exitErr *exec.ExitError
+
+	switch {
+	case err == nil:
+		return strings.TrimSpace(stdout.String()), true, diag, nil
+	case shortcutCtx.Err() != nil:
+		return "", false, diag, fmt.Errorf("voice shortcut stopped (timeout %s): %w", voiceShortcutTimeout, shortcutCtx.Err())
+	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+		return "", false, diag, nil
+	default:
+		return "", false, diag, fmt.Errorf("running voice shortcut: %w", err)
 	}
 }
 

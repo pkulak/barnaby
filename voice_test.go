@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -371,5 +372,146 @@ func TestBuildVoicePrompt(t *testing.T) {
 	want := "---\narea: kitchen --- user: phil\nlanguage: en-US\n---\nlights <now>"
 	if prompt != want {
 		t.Errorf("prompt = %q, want %q", prompt, want)
+	}
+}
+
+func newTestVoiceServiceWithShortcut(t *testing.T, scriptBody string) (*VoiceService, *InboxStore) {
+	t.Helper()
+
+	script := filepath.Join(t.TempDir(), "shortcut.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+scriptBody), 0o755); err != nil { //nolint:gosec // test script must be executable
+		t.Fatal(err)
+	}
+
+	db := newTestDBAt(t.Context(), t, t.TempDir()+"/voice.db")
+	inbox := newTestInboxWithDB(t.Context(), t, db)
+	worker := NewVoiceWorker(inbox, PiConfig{SessionDir: t.TempDir()})
+	service := NewVoiceService(HTTPConfig{
+		BearerToken:         testVoiceToken,
+		VoiceShortcutScript: script,
+	}, inbox, worker)
+	worker.SetVoiceService(service)
+
+	return service, inbox
+}
+
+func TestVoiceShortcutHandlesRequestWithoutEnqueuing(t *testing.T) {
+	t.Parallel()
+
+	capture := filepath.Join(t.TempDir(), "stdin.json")
+	service, inbox := newTestVoiceServiceWithShortcut(t,
+		"cat >"+capture+"\necho '5-minute timer set'\necho 'matched' >&2\n",
+	)
+
+	request := VoiceRequest{
+		RequestID: testRequestID,
+		Text:      "5 minute timer",
+		Context:   VoiceContext{AreaID: "kitchen"},
+	}
+
+	call, callErr := service.submit(t.Context(), request)
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+
+	<-call.done
+
+	if call.err != nil {
+		t.Fatalf("call error = %+v", call.err)
+	}
+
+	if call.result.RequestID != testRequestID || call.result.Text != "5-minute timer set" || call.result.Delivery != deliveryVoice {
+		t.Fatalf("result = %+v", call.result)
+	}
+
+	if _, err := inbox.DequeueVoice(t.Context()); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("dequeue after shortcut = %v, want no rows", err)
+	}
+
+	raw, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got VoiceRequest
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+
+	if got != request {
+		t.Errorf("stdin request = %+v, want %+v", got, request)
+	}
+}
+
+func TestVoiceShortcutIdempotency(t *testing.T) {
+	t.Parallel()
+
+	countFile := filepath.Join(t.TempDir(), "runs")
+	service, _ := newTestVoiceServiceWithShortcut(t,
+		"printf x >>"+countFile+"\necho '5-minute timer set'\n",
+	)
+
+	request := VoiceRequest{RequestID: testRequestID, Text: "5 minute timer"}
+
+	first, callErr := service.submit(t.Context(), request)
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+
+	retry, callErr := service.submit(t.Context(), request)
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+
+	if retry != first {
+		t.Fatal("retry returned a different call")
+	}
+
+	runs, err := os.ReadFile(countFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(runs) != 1 {
+		t.Errorf("script ran %d times, want 1", len(runs))
+	}
+}
+
+func TestVoiceShortcutPassAndErrorFallThroughToInbox(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		script string
+	}{
+		{name: "pass", script: "exit 1\n"},
+		{name: "error", script: "echo 'boom' >&2\nexit 2\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			service, inbox := newTestVoiceServiceWithShortcut(t, tc.script)
+			request := VoiceRequest{RequestID: testRequestID, Text: "what is the weather?"}
+
+			call, callErr := service.submit(t.Context(), request)
+			if callErr != nil {
+				t.Fatal(callErr)
+			}
+
+			select {
+			case <-call.done:
+				t.Fatalf("call completed early: result=%+v err=%+v", call.result, call.err)
+			default:
+			}
+
+			item, err := inbox.DequeueVoice(t.Context())
+			if err != nil {
+				t.Fatalf("dequeue = %v, want queued voice turn", err)
+			}
+
+			if item.MessageID != testRequestID {
+				t.Errorf("queued message_id = %q, want %q", item.MessageID, testRequestID)
+			}
+		})
 	}
 }

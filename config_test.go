@@ -342,3 +342,41 @@ func TestLoadConfig_GroupTriggerScript(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfig_VoiceShortcutScript(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	script := filepath.Join(dir, "shortcut")
+	plain := filepath.Join(dir, "plain")
+
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // must be executable
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(plain, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := loadConfig(testEnv(baseMatrixEnv()))
+	if err != nil || cfg.HTTP.VoiceShortcutScript != "" {
+		t.Errorf("unset: VoiceShortcutScript = %q, err = %v; want empty", cfg.HTTP.VoiceShortcutScript, err)
+	}
+
+	env := baseMatrixEnv()
+	env["BARNABY_VOICE_SHORTCUT_SCRIPT"] = script
+
+	cfg, err = loadConfig(testEnv(env))
+	if err != nil || cfg.HTTP.VoiceShortcutScript != script {
+		t.Errorf("executable: VoiceShortcutScript = %q, err = %v; want %q", cfg.HTTP.VoiceShortcutScript, err, script)
+	}
+
+	for _, bad := range []string{plain, filepath.Join(dir, "missing")} {
+		env["BARNABY_VOICE_SHORTCUT_SCRIPT"] = bad
+
+		_, err := loadConfig(testEnv(env))
+		if err == nil || !strings.Contains(err.Error(), "BARNABY_VOICE_SHORTCUT_SCRIPT") {
+			t.Errorf("%s: err = %v, want BARNABY_VOICE_SHORTCUT_SCRIPT error", bad, err)
+		}
+	}
+}

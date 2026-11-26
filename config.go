@@ -32,6 +32,8 @@ type HTTPConfig struct {
 	// VoicePrompt is appended to the voice worker's system prompt, after the
 	// built-in voice instructions.
 	VoicePrompt string
+	// VoiceShortcutScript optionally answers a voice turn before it reaches the worker.
+	VoiceShortcutScript string
 }
 
 type MatrixConfig struct {
@@ -168,6 +170,13 @@ func loadHTTPConfig(env envReader) (HTTPConfig, error) {
 
 		httpCfg.VoicePrompt = strings.TrimSpace(string(data))
 	}
+
+	shortcutScript, err := env.executable("BARNABY_VOICE_SHORTCUT_SCRIPT")
+	if err != nil {
+		return HTTPConfig{}, err
+	}
+
+	httpCfg.VoiceShortcutScript = shortcutScript
 
 	return httpCfg, nil
 }

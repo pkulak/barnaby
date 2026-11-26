@@ -43,6 +43,7 @@ it creates a dedicated voice worker and Pi session.
 | `BARNABY_HTTP_LISTEN` | _(empty)_ | TCP listen address, such as `0.0.0.0:8787`. An empty value disables the HTTP server. |
 | `BARNABY_HTTP_BEARER_TOKEN` | _(empty)_ | Static bearer token required by `/v1/status` and `/v1/turn`. Required when `BARNABY_HTTP_LISTEN` is set. |
 | `BARNABY_VOICE_PROMPT_FILE` | _(empty)_ | Path to a file appended to the voice worker's system prompt, after the soul and the built-in voice instructions. Chat, background, and MCP prompts do not include it. Barnaby fails to start if the file cannot be read. |
+| `BARNABY_VOICE_SHORTCUT_SCRIPT` | _(empty)_ | Path to an executable that can answer a voice turn directly before it reaches the voice worker. Barnaby fails to start if the path is not executable. |
 
 The endpoint has the same tools and skills as the chat worker. Keep it on a
 trusted network and treat the bearer token as full access to the Barnaby
@@ -159,6 +160,27 @@ Any other exit code, or running longer than 10 seconds, is logged as a warning
 and the message goes to the agent anyway. A broken script makes the bot chatty,
 not deaf. The script runs inline, so a slow one delays every room. Barnaby
 refuses to start if the path isn't executable.
+
+### Voice shortcuts
+
+Set `BARNABY_VOICE_SHORTCUT_SCRIPT` to an executable that intercepts simple
+voice turns before they reach the voice worker.
+
+The script gets the `/v1/turn` request body as JSON on stdin:
+
+```json
+{
+  "request_id": "35cc6ab3-12fe-4bc5-8dda-31f599d5ce78",
+  "text": "5 minute timer",
+  "context": {"area_id": "kitchen", "device_id": "voice_pe_kitchen", "language": "en-US"}
+}
+```
+
+Exit `0` to handle the turn; trimmed stdout is returned immediately as the
+spoken reply without waking the voice session. Exit `1` to pass the turn to
+the voice worker. Any other exit code, or running longer than 10 seconds, is
+logged as a warning and falls back to the voice worker. Write diagnostics to
+stderr so they don't end up in the spoken reply.
 
 ### Progress updates
 
