@@ -365,7 +365,7 @@ in
         config.piPackage
         pkgs.bash
         pkgs.coreutils
-        pkgs.ffmpeg
+        pkgs.ffmpeg-headless
       ]
       ++ config.extraPackages
       ++ skillPackages;
