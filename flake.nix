@@ -95,5 +95,31 @@
       );
 
       nixosModules.default = nixpkgs.lib.modules.importApply ./nix/module.nix { inherit self; };
+
+      # Evaluates one agent's configuration (nix/agent.nix) outside NixOS, to
+      # package it some other way. Returns its config, where `build` has what
+      # it takes to run it.
+      lib.evalAgent =
+        {
+          pkgs,
+          modules,
+          name ? "barnaby",
+        }:
+        let
+          inherit (nixpkgs) lib;
+          agent =
+            (lib.evalModules {
+              modules = [
+                (lib.modules.importApply ./nix/agent.nix { inherit self; })
+                { _module.args = { inherit pkgs name; }; }
+              ]
+              ++ modules;
+            }).config;
+          failed = map (a: a.message) (lib.filter (a: !a.assertion) agent.assertions);
+        in
+        if failed == [ ] then
+          agent
+        else
+          throw "\nFailed assertions:\n${lib.concatMapStrings (m: "- ${m}\n") failed}";
     };
 }
