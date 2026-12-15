@@ -85,6 +85,8 @@ def judge(state):
             },
         },
         "reasoning": {"effort": "low"},
+        # OpenRouter checks the maximum possible cost against the key's budget.
+        "max_tokens": 512,
     }
     # Leave room for both calls within Barnaby's 10-second script timeout.
     result = post("v1/chat/completions", body, 4)

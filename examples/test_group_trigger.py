@@ -38,6 +38,7 @@ class GroupTriggerTest(unittest.TestCase):
             self.assertEqual(code, 0 if decision else 1)
             path, body, _ = calls[1].args
             self.assertEqual(path, "v1/chat/completions")
+            self.assertEqual(body["max_tokens"], 512)
             self.assertEqual(json.loads(body["messages"][1]["content"]), STATE)
 
     def test_failed_judge_uses_jev_threshold(self):
