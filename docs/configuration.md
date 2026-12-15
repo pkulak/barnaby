@@ -152,9 +152,12 @@ Exit `0` to send the message to the agent and `1` to skip it. Skipped messages
 are still recorded in the chat session, as above. Each decision's log line
 includes the script's input, so the decision can be rerun, and whatever the
 script prints, which makes a probability or reason handy to print.
-See [`examples/group_trigger.py`](../examples/group_trigger.py) for a script
-that asks Jev. It takes the bot's name from `BARNABY_AGENT_NAME` (`Barnaby` by
-default).
+The [example script](../examples/group_trigger.py) needs Python's `requests`
+package and `OPENROUTER_API_KEY`. It takes the bot's name from
+`BARNABY_AGENT_NAME` (`Barnaby` by default). It sends the message and recent
+history to Jev through OpenRouter. For scores from 0.2 up to but not including
+0.8, it sends the same input to `openai/gpt-6.2-sol` for a second opinion.
+If the judge fails, a Jev score of 0.6 or higher triggers a reply.
 
 Any other exit code, or running longer than 10 seconds, is logged as a warning
 and the message goes to the agent anyway. A broken script makes the bot chatty,

@@ -28,6 +28,9 @@
         in
         {
           barnaby = pkgs.callPackage ./nix/package.nix { };
+          group-trigger = pkgs.writeShellScriptBin "group-trigger" ''
+            exec ${pkgs.python3.withPackages (ps: [ ps.requests ])}/bin/python3 ${./examples/group_trigger.py}
+          '';
           extension-reminders = pkgs.callPackage ./nix/extension-reminders.nix { };
           default = self.packages.${system}.barnaby;
         }
@@ -76,6 +79,15 @@
               touch $out
             '';
           });
+
+          group-trigger =
+            pkgs.runCommand "group-trigger-tests"
+              { nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.requests ])) ]; }
+              ''
+                cd ${./examples}
+                python3 -B -m unittest -v test_group_trigger
+                touch $out
+              '';
 
           calendar =
             pkgs.runCommand "calendar-tests"

@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""Ask an LLM whether a group message is meant for the bot.
+"""Ask Jev whether the bot should reply, with a judge for ambiguous messages.
 
-Needs OPENROUTER_API_KEY, and takes the bot's name from BARNABY_AGENT_NAME. See
-docs/configuration.md#group-message-routing for the input format and exit codes.
+Requires requests and OPENROUTER_API_KEY. See docs/configuration.md#group-message-routing
+for the input format and exit codes.
 """
 
 import json
 import os
 import sys
-import urllib.request
+
+import requests
 
 NAME = os.environ.get("BARNABY_AGENT_NAME") or "Barnaby"
 
-URL = "https://openrouter.ai/api/alpha/decisions"
-# THRESHOLD is tuned for this model; retune it if you change models.
-MODEL = "typesafe/jev-1.13"
-THRESHOLD = 0.5
-TIMEOUT = 5
+# The uncertainty range and fallback threshold are tuned for this Jev version.
+MODEL = "typesafe/jev-1.14-20261014"
+UNSURE = (0.2, 0.8)
+THRESHOLD = 0.6
+JUDGE_MODEL = "openai/gpt-6.2-sol"
 
 QUESTION = {
     "type": "noul",
@@ -40,30 +41,84 @@ QUESTION = {
 }
 
 
+def post(path, body, timeout):
+    response = requests.post(
+        f"https://openrouter.ai/api/{path}",
+        json=body,
+        headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 def probability(state):
     body = {"model": MODEL, "state": state, "questions": {"respond": QUESTION}}
-    request = urllib.request.Request(
-        URL,
-        data=json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}",
-            "Content-Type": "application/json",
-        },
+    return post("alpha/decisions", body, 5)["answers"]["respond"]["noul"]
+
+
+def judge(state):
+    prompt = (
+        QUESTION["instructions"]
+        + "\n\nAnswer respond=true when: "
+        + QUESTION["criteria"]["true"]
+        + "\n\nAnswer respond=false when: "
+        + QUESTION["criteria"]["false"]
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return json.load(response)["answers"]["respond"]["noul"]
+    body = {
+        "model": JUDGE_MODEL,
+        "messages": [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": json.dumps(state, ensure_ascii=False)},
+        ],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "decision",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {"respond": {"type": "boolean"}},
+                    "required": ["respond"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "reasoning": {"effort": "low"},
+    }
+    # Leave room for both calls within Barnaby's 10-second script timeout.
+    result = post("v1/chat/completions", body, 4)
+    decision = json.loads(result["choices"][0]["message"]["content"])["respond"]
+    if not isinstance(decision, bool):
+        raise TypeError("expected a boolean decision")
+    return decision
 
 
 def main():
-    p = probability(json.load(sys.stdin))
-    print(f"p={p:.2f} T={THRESHOLD}")
-    return 0 if p >= THRESHOLD else 1
+    state = json.load(sys.stdin)
+    p = probability(state)
+    respond = p >= THRESHOLD
+    log = f"p={p:.2f}"
+    if UNSURE[0] <= p < UNSURE[1]:
+        try:
+            respond = judge(state)
+            log += f" judge={respond}"
+        except (
+            requests.RequestException,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as e:
+            log += f" judge failed ({type(e).__name__}), T={THRESHOLD}"
+    print(log)
+    return 0 if respond else 1
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         # Uncaught exceptions exit 1, which means "skip"; errors must be distinct.
         print(f"error: {e}")
         sys.exit(2)
