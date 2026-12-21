@@ -54,14 +54,15 @@ func dispatchRecurringReminders(ctx context.Context, w *Worker, now time.Time) {
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
 	for _, reminder := range reminders {
-		scheduledAt, matches, removeReason := matchRecurringReminder(parser, reminder, now)
+		occurrence, removeReason := nextRecurringReminder(parser, reminder, now)
 		if removeReason != "" {
 			removeRecurringReminder(ctx, w, reminder, removeReason)
 
 			continue
 		}
 
-		if !matches {
+		scheduledAt := occurrence.at
+		if !scheduledAt.Equal(now.Truncate(time.Minute)) {
 			continue
 		}
 
@@ -100,39 +101,51 @@ func dispatchRecurringReminders(ctx context.Context, w *Worker, now time.Time) {
 	}
 }
 
-func matchRecurringReminder(parser cron.Parser, reminder RecurringReminders, now time.Time) (time.Time, bool, string) {
+type recurringOccurrence struct {
+	at       time.Time
+	schedule cron.Schedule
+}
+
+func nextRecurringReminder(parser cron.Parser, reminder RecurringReminders, now time.Time) (recurringOccurrence, string) {
 	if len(strings.Fields(reminder.Cron)) != 5 {
-		return time.Time{}, false, "invalid cron expression"
+		return recurringOccurrence{}, "invalid cron expression"
 	}
 
 	if reminder.Timezone == "" || reminder.Timezone == "Local" {
-		return time.Time{}, false, "invalid timezone"
+		return recurringOccurrence{}, "invalid timezone"
 	}
 
 	location, err := time.LoadLocation(reminder.Timezone)
 	if err != nil {
-		return time.Time{}, false, "invalid timezone"
+		return recurringOccurrence{}, "invalid timezone"
 	}
 
 	scheduledAt := now.In(location).Truncate(time.Minute)
 
+	schedule, err := parser.Parse(reminder.Cron)
+	if err != nil {
+		return recurringOccurrence{}, "invalid cron expression"
+	}
+
+	// Include this minute: the dispatcher may not have ticked yet.
+	next := schedule.Next(scheduledAt.Add(-time.Minute))
+
 	if reminder.EndAt.Valid {
 		endAt, err := time.Parse(time.RFC3339, reminder.EndAt.String)
 		if err != nil {
-			return time.Time{}, false, "invalid end time"
+			return recurringOccurrence{}, "invalid end time"
 		}
 
 		if scheduledAt.After(endAt) {
-			return time.Time{}, false, "end time passed"
+			return recurringOccurrence{}, "end time passed"
+		}
+
+		if next.After(endAt) {
+			return recurringOccurrence{}, ""
 		}
 	}
 
-	schedule, err := parser.Parse(reminder.Cron)
-	if err != nil {
-		return time.Time{}, false, "invalid cron expression"
-	}
-
-	return scheduledAt, schedule.Next(scheduledAt.Add(-time.Minute)).Equal(scheduledAt), ""
+	return recurringOccurrence{at: next, schedule: schedule}, ""
 }
 
 func removeRecurringReminder(ctx context.Context, w *Worker, reminder RecurringReminders, reason string) {

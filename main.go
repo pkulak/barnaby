@@ -37,6 +37,15 @@ func main() {
 		},
 	})))
 
+	if len(os.Args) == 2 && os.Args[1] == "sleep-status" {
+		if err := printSleepStatus(context.Background()); err != nil {
+			slog.Error("sleep-status failed", "error", err)
+			os.Exit(1)
+		}
+
+		return
+	}
+
 	os.Exit(run())
 }
 

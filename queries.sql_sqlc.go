@@ -412,6 +412,19 @@ func (q *Queries) ListRecurringReminders(ctx context.Context) ([]RecurringRemind
 	return items, nil
 }
 
+const nextReminder = `-- name: NextReminder :one
+SELECT CAST(unixepoch(fire_at) AS INTEGER) AS due
+FROM reminders WHERE unixepoch(fire_at) IS NOT NULL
+ORDER BY due LIMIT 1
+`
+
+func (q *Queries) NextReminder(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nextReminder)
+	var due int64
+	err := row.Scan(&due)
+	return due, err
+}
+
 const resetClaimedTriggers = `-- name: ResetClaimedTriggers :execrows
 UPDATE inbox SET claimed_at = '' WHERE source = 'trigger' AND claimed_at != ''
 `

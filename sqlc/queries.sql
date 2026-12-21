@@ -114,6 +114,11 @@ SELECT count(*) FROM inbox;
 -- name: CountBackgroundInbox :one
 SELECT count(*) FROM inbox WHERE source = 'trigger';
 
+-- name: NextReminder :one
+SELECT CAST(unixepoch(fire_at) AS INTEGER) AS due
+FROM reminders WHERE unixepoch(fire_at) IS NOT NULL
+ORDER BY due LIMIT 1;
+
 -- name: DueReminders :many
 -- datetime() normalizes ISO 8601 variants (Z vs +00:00, T vs space) so
 -- lexicographic comparison doesn't break on agent-formatted timestamps.

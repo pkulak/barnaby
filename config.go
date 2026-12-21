@@ -190,7 +190,7 @@ func (m MatrixConfig) validate() error {
 // requireField returns an "is required" error if v is empty. Intended for
 // use with errors.Join so that validate() reports all missing fields at once.
 func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) PiConfig {
-	sessionDir := env.or("BARNABY_PI_SESSION_DIR", "/var/lib/barnaby/sessions")
+	sessionDir := env.sessionDir()
 
 	return PiConfig{
 		BinaryPath:    env.or("BARNABY_PI_BINARY", "pi"),
@@ -272,6 +272,10 @@ func (e envReader) str(key string) string {
 }
 
 // or returns the value of key, or fallback if empty.
+func (e envReader) sessionDir() string {
+	return e.or("BARNABY_PI_SESSION_DIR", "/var/lib/barnaby/sessions")
+}
+
 func (e envReader) or(key, fallback string) string {
 	if v := e.getenv(key); v != "" {
 		return v
