@@ -752,7 +752,7 @@ func (w *Worker) processVoicePrompt(ctx context.Context, item Inbox) {
 	turnCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 
-	pi, reply, err := w.sendWithRetry(turnCtx, injectTimestamp(item.Content), nil)
+	pi, reply, err := w.sendWithRetry(turnCtx, injectTimestamp(item.Content, time.Now()), nil)
 	if err != nil {
 		w.handleVoicePiError(turnCtx, item.MessageID, pi, err)
 
@@ -930,7 +930,7 @@ func (w *Worker) buildPrompt(item Inbox) (string, bool) {
 		return "", false
 	}
 
-	return injectTimestamp(prompt), true
+	return injectTimestamp(prompt, time.Now()), true
 }
 
 // shouldSuppressReply returns true if the reply should not be forwarded.
@@ -973,8 +973,12 @@ const promptTimeFormat = "2006-01-02T15:04Z07:00"
 
 // injectTimestamp adds the current time to every prompt's frontmatter, so the
 // agent knows it. A prompt without frontmatter gets one.
-func injectTimestamp(prompt string) string {
-	line := "time: " + time.Now().Format(promptTimeFormat) + "\n"
+func injectTimestamp(prompt string, now time.Time) string {
+	line := "time: " + now.Format(promptTimeFormat) + "\n"
+	// Without TZ, Go may only know the system zone as "Local".
+	if zone := now.Location().String(); zone != "Local" && zone != "" {
+		line += "timezone: " + zone + "\n"
+	}
 
 	if rest, ok := strings.CutPrefix(prompt, "---\n"); ok {
 		return "---\n" + line + rest

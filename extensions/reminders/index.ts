@@ -187,7 +187,9 @@ export default function remindersExtension(pi: ExtensionAPI) {
       "requests, unless the prompt says to start with <send-to>ROOM_ID</send-to>.",
     parameters: Type.Object({
       when: Type.String({
-        description: "Future ISO 8601 time with offset, e.g. 2025-06-15T14:00:00-07:00",
+        description:
+          "Future ISO 8601 time with offset, e.g. 2025-06-15T14:00:00-07:00. " +
+          "Unless the user specifies a zone, use the frontmatter timezone's offset on the reminder date.",
       }),
       prompt: Type.String(),
     }),
@@ -222,7 +224,9 @@ export default function remindersExtension(pi: ExtensionAPI) {
       cron: Type.String({
         description: "Five fields, e.g. '0 12 * * 1' for Mondays at noon.",
       }),
-      timezone: Type.String({ description: "IANA name, e.g. America/Los_Angeles." }),
+      timezone: Type.String({
+        description: "IANA name, e.g. America/Los_Angeles. Default to the frontmatter timezone.",
+      }),
       prompt: Type.String(),
       end_at: Type.Optional(
         Type.String({

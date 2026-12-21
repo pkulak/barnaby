@@ -119,11 +119,17 @@ func newBlockedBackgroundPiWorker(t *testing.T, inbox *InboxStore) *Worker {
 func TestInjectTimestamp(t *testing.T) {
 	t.Parallel()
 
+	zone, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 7, 15, 16, 32, 0, 0, zone)
+
 	for _, tt := range []struct{ prompt, want string }{
 		{"hello", "---\n---\nhello"},
 		{"---\nfrom: Phil\n---\nyup", "---\nfrom: Phil\n---\nyup"},
 	} {
-		got := injectTimestamp(tt.prompt)
+		got := injectTimestamp(tt.prompt, now)
 
 		rest, ok := strings.CutPrefix(got, "---\ntime: ")
 		if !ok {
@@ -131,8 +137,12 @@ func TestInjectTimestamp(t *testing.T) {
 		}
 
 		dt, rest, _ := strings.Cut(rest, "\n")
-		if _, err := time.Parse(promptTimeFormat, dt); err != nil {
-			t.Errorf("timestamp %q: %v", dt, err)
+		if dt != "2026-07-15T16:32-07:00" {
+			t.Errorf("unexpected timestamp %q", dt)
+		}
+		rest, ok = strings.CutPrefix(rest, "timezone: America/Los_Angeles\n")
+		if !ok {
+			t.Fatalf("missing timezone in %q", got)
 		}
 
 		if "---\n"+rest != tt.want {

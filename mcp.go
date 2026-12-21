@@ -608,7 +608,7 @@ func (w *Worker) runMCPTurn(ctx context.Context, key mcpSessionKey, prompt strin
 		return pi, "", err
 	}
 
-	reply, err := pi.sendAndWait(ctx, injectTimestamp(prompt), nil)
+	reply, err := pi.sendAndWait(ctx, injectTimestamp(prompt, time.Now()), nil)
 	if err != nil {
 		if _, exists := w.mcpSessions.sessions[key]; !exists {
 			removeTranscript(sessionFile)
