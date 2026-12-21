@@ -464,7 +464,7 @@ func TestMCPWorkerSessionSelection(t *testing.T) {
 		{name: "second key", key: bob, newSessions: 2, wantFileName: "session-2.jsonl"},
 		{name: "changed key", key: alice, newSessions: 2, switchedTo: []string{aliceFile}, wantFileName: "session-1.jsonl"},
 		{
-			name: "after restart", key: alice, before: env.worker.stopPi,
+			name: "after restart", key: alice, before: func() { env.worker.stopPi(t.Context()) },
 			newSessions: 2, switchedTo: []string{aliceFile, aliceFile}, wantFileName: "session-1.jsonl",
 		},
 		{
@@ -495,6 +495,19 @@ func TestMCPWorkerSessionSelection(t *testing.T) {
 			t.Errorf("%s: session file = %q, want %q", step.name, got, step.wantFileName)
 		}
 	}
+}
+
+func TestMCPReapsIdleTranscripts(t *testing.T) {
+	t.Parallel()
+
+	env := newTestMCPEnv(t, nil, false)
+	w := env.worker
+	key := mcpSessionKey{user: "alice"}
+	path := transcript(t, w.piCfg.SessionDir)
+	w.mcpSessions.sessions[key] = mcpSession{file: path, lastUsed: env.clock.Now()}
+	env.clock.Advance(mcpSessionTTL + time.Minute)
+	w.reapIfIdle(t.Context())
+	assertDeleted(t, path)
 }
 
 func TestMCPWorkerCancelledSwitchFailsRequest(t *testing.T) {

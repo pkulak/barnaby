@@ -2,13 +2,23 @@
 
 Barnaby can remember past conversations. Every night, it turns sessions that have gone quiet into short markdown notes, and it gives the agent an index of those notes and instructions for searching them.
 
-Memory is off by default. Turn it on for an instance:
+Nix instances default to **ephemeral sessions**. Turn on memory to keep conversations:
 
 ```nix
 services.barnaby.instances.barnaby.memory.enable = true;
 ```
 
-## How it works
+## Ephemeral sessions
+
+**Turning memory off deletes existing chat and voice transcripts and the Matrix reply cache on the next startup.** It leaves previously written notes and compressed archives alone.
+
+Pi keeps chat and voice sessions in memory without writing transcripts. Each session ends when its Pi process stops, including after `BARNABY_PI_IDLE_TIMEOUT` (default `30m`), a crash, or a service restart. Use `!restart` or `!voice-restart` to forget a session immediately.
+
+When chat ends, Barnaby also clears its Matrix reply cache and recent group messages. It can no longer quote messages from the previous session.
+
+Outside Nix, set `BARNABY_PI_EPHEMERAL=true` to opt in. Otherwise sessions persist.
+
+## How memory works
 
 A `barnaby-memory` timer runs inside the instance's container at 03:00. It looks for sessions in `BARNABY_PI_SESSION_DIR` that haven't changed in 3 days, takes up to 10 of them, and runs a bare `pi -p` for each one to write a note. Trivial sessions are archived without a note.
 

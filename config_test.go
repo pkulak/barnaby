@@ -83,6 +83,33 @@ func TestLoadConfig_BackgroundPiOverrides(t *testing.T) {
 	}
 }
 
+func TestEphemeralConfig(t *testing.T) {
+	t.Parallel()
+
+	env := baseMatrixEnv()
+	cfg, err := loadConfig(testEnv(env))
+	must(t, err)
+
+	if cfg.Pi.Ephemeral || cfg.VoicePi.Ephemeral {
+		t.Fatal("standalone sessions should persist by default")
+	}
+
+	env["BARNABY_PI_EPHEMERAL"] = "1"
+	cfg, err = loadConfig(testEnv(env))
+	must(t, err)
+
+	if !cfg.Pi.Ephemeral || !cfg.VoicePi.Ephemeral || cfg.BackgroundPi.Ephemeral || cfg.MCPPi.Ephemeral {
+		t.Fatal("only chat and voice should use ephemeral idle expiration")
+	}
+
+	for _, pi := range []PiConfig{cfg.Pi, cfg.VoicePi, cfg.BackgroundPi} {
+		args := strings.Join(buildPiArgs(pi, false, "extension"), " ")
+		if !strings.Contains(args, "--no-session") || strings.Contains(args, "--continue") {
+			t.Errorf("expected in-memory Pi session: %s", args)
+		}
+	}
+}
+
 func TestLoadConfig_CompactOnIdle(t *testing.T) {
 	t.Parallel()
 

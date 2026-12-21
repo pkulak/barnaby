@@ -190,7 +190,9 @@ in
         been idle for 3 days become markdown notes in `~/memory`, and their
         raw transcripts are compressed into `~/session-archive`. The agent's
         prompt gets instructions for searching the notes, and chat runs get
-        their index'';
+        their index. With memory off, chat and voice sessions expire on idle.
+        Turning it off deletes existing chat and voice transcripts and the
+        Matrix reply cache on the next startup'';
 
       model = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
@@ -356,6 +358,7 @@ in
       # The agent's environment, apart from secrets.
       environment = {
         HOME = stateDir;
+        BARNABY_PI_EPHEMERAL = lib.boolToString (!config.memory.enable);
       }
       // lib.filterAttrs (_: v: v != "") config.environment;
 

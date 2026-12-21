@@ -63,7 +63,7 @@ func newFakePiWorkerMode(t *testing.T, background bool) *Worker {
 
 	w.SetMatrix(stubMatrix{})
 	w.SetRoomID("room")
-	t.Cleanup(w.stopPi)
+	t.Cleanup(func() { w.stopPi(t.Context()) })
 
 	return w
 }
@@ -87,7 +87,7 @@ func newBlockedFakePiWorker(t *testing.T) *Worker {
 	})
 	w.SetMatrix(stubMatrix{})
 	w.SetRoomID("room")
-	t.Cleanup(w.stopPi)
+	t.Cleanup(func() { w.stopPi(t.Context()) })
 
 	return w
 }
@@ -111,7 +111,7 @@ func newBlockedBackgroundPiWorker(t *testing.T, inbox *InboxStore) *Worker {
 	}, "")
 	w.SetMatrix(stubMatrix{})
 	w.SetRoomID("room")
-	t.Cleanup(w.stopPi)
+	t.Cleanup(func() { w.stopPi(t.Context()) })
 
 	return w
 }
@@ -656,7 +656,7 @@ func TestWorker_BackgroundExplicitCancellationCompletesTrigger(t *testing.T) {
 	}{
 		{name: "abort", cancel: (*Worker).Abort},
 		{name: "restart", cancel: func(w *Worker) bool {
-			w.Restart()
+			w.Restart(t.Context())
 
 			return true
 		}},
@@ -939,7 +939,7 @@ func TestBackgroundWorker_RestartDuringStartupStartsFreshSession(t *testing.T) {
 	restartDone := make(chan struct{})
 
 	go func() {
-		w.Restart()
+		w.Restart(t.Context())
 		close(restartDone)
 	}()
 
@@ -1079,7 +1079,7 @@ func TestWorker_StopPiKillsProcessTree(t *testing.T) {
 		t.Fatalf("grandchild %d not running before stopPi: %v", pid, err)
 	}
 
-	w.stopPi()
+	w.stopPi(t.Context())
 
 	// Kill() escalates to SIGKILL after 5s; allow a little slack for
 	// the kernel to reap. Poll instead of sleeping the full window so

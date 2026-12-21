@@ -43,6 +43,15 @@ func (q *Queries) ClaimBackgroundInbox(ctx context.Context) (Inbox, error) {
 	return i, err
 }
 
+const clearOutbox = `-- name: ClearOutbox :exec
+DELETE FROM sent_messages
+`
+
+func (q *Queries) ClearOutbox(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearOutbox)
+	return err
+}
+
 const completeInbox = `-- name: CompleteInbox :execrows
 DELETE FROM inbox WHERE id = ?
 `

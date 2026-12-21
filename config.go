@@ -48,9 +48,7 @@ type MatrixConfig struct {
 
 type PiConfig struct {
 	BinaryPath string
-	// BinaryArgs are inserted before pi's own flags. Unused in production;
-	// tests use it to run the fake-pi stub via `bash <script>` so the
-	// testdata file needs no exec bit and no shebang lookup.
+	// BinaryArgs precede the common Pi flags.
 	BinaryArgs []string
 	// SessionDir holds Pi session JSONL files. StateDir holds shared Barnaby
 	// state such as barnaby.db, .room_id, and trigger.pipe.
@@ -64,9 +62,9 @@ type PiConfig struct {
 	IdleTimeout  time.Duration
 	SystemPrompt string
 	Skills       []string
-	// CompactOnIdle compacts a session before the idle reaper kills its pi
-	// process, so the on-disk session is smaller the next time it resumes.
+	// CompactOnIdle reduces the context Pi loads when it resumes.
 	CompactOnIdle bool // BARNABY_PI_COMPACT_ON_IDLE
+	Ephemeral     bool // Keep chat and voice sessions in Pi process memory only.
 	// NoContinue suppresses --continue when spawning pi. Background work sets
 	// this: each trigger gets a fresh session via new_session, so resuming the
 	// previous run's file would only load context that is about to be discarded.
@@ -204,6 +202,7 @@ func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration, s
 		IdleTimeout:   idleTimeout,
 		SystemPrompt:  loadSoul(env),
 		Skills:        skills,
+		Ephemeral:     env.bool("BARNABY_PI_EPHEMERAL"),
 		CompactOnIdle: env.bool("BARNABY_PI_COMPACT_ON_IDLE"),
 		DefaultRoomID: env.str("BARNABY_MATRIX_ROOM_ID"),
 	}
@@ -211,9 +210,9 @@ func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration, s
 
 func loadBackgroundPiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) (PiConfig, error) {
 	cfg := loadPiConfig(env, workingDir, idleTimeout, skills)
-	// Each background turn runs in its own fresh session. Keep the transcripts
-	// in a temp dir so recent runs stay debuggable but age out on their own;
-	// in the NixOS containers /tmp is a bind mount of the state dir's tmp/.
+	// A trigger can use the same session for fallback, but never needs it on disk.
+	cfg.BinaryArgs = append(cfg.BinaryArgs, "--no-session")
+	cfg.Ephemeral = false
 	cfg.SessionDir = env.or("BARNABY_BACKGROUND_PI_SESSION_DIR", filepath.Join(os.TempDir(), "barnaby-background"))
 	cfg.NoContinue = true
 	// Background context is one turn; the idle reaper would only waste a
@@ -243,6 +242,7 @@ func loadVoicePiConfig(env envReader, workingDir string, idleTimeout time.Durati
 
 func loadMCPPiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) PiConfig {
 	cfg := loadPiConfig(env, workingDir, idleTimeout, skills)
+	cfg.Ephemeral = false
 	cfg.SessionDir = env.or("BARNABY_MCP_SESSION_DIR", filepath.Join(os.TempDir(), "barnaby-mcp"))
 	// The MCP worker selects each request's session explicitly with
 	// new_session or switch_session, so resuming the latest file is useless.

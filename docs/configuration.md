@@ -7,7 +7,7 @@ Send these as plain text messages in any conversation with the bot:
 | Command | Description |
 |---|---|
 | `!help` | Show available commands |
-| `!restart` | Start a fresh session (discards context). Unlike a service restart, which resumes the on-disk session. |
+| `!restart` | Start a fresh chat session. In ephemeral mode this also clears the reply cache. |
 | `!stop` | Abort the currently running agent turn |
 | `!compact` | Compact conversation context to reduce token usage |
 | `!skills` | List the skills loaded for this bot instance |
@@ -29,6 +29,7 @@ Send these as plain text messages in any conversation with the bot:
 | `BARNABY_PI_MODEL` | `claude-opus-4-6` | Model name |
 | `BARNABY_PI_WORKING_DIR` | `/var/lib/barnaby` | Working directory for pi |
 | `BARNABY_PI_IDLE_TIMEOUT` | `30m` | Kill pi after this duration of inactivity |
+| `BARNABY_PI_EPHEMERAL` | `false` standalone, `true` in Nix without memory | Keep chat and voice sessions in memory only. They end when Pi stops, without idle compaction. See [Memory](memory.md). |
 | `BARNABY_PI_COMPACT_ON_IDLE` | `false` | Compact an idle session before the reaper kills its pi process when it has at least 32k context tokens or an unknown token count. The reap that would make a session's 7th compaction starts a fresh session instead. Background work ignores this. |
 | `BARNABY_SOUL_FILE` | built-in `SOUL.md` | Path to a file containing the system prompt |
 | `BARNABY_PI_SKILLS_DIR` | _(empty)_ | Directory containing skill subdirectories |
@@ -59,7 +60,7 @@ too. Enabling it creates a dedicated MCP worker and Pi process.
 | Variable | Default | Description |
 |---|---|---|
 | `BARNABY_MCP_BEARER_TOKEN` | _(empty)_ | Static bearer token required by `/mcp`. Setting it enables the endpoint. |
-| `BARNABY_MCP_SESSION_DIR` | `<tmpdir>/barnaby-mcp` | Directory for MCP Pi session files. Barnaby never deletes them. |
+| `BARNABY_MCP_SESSION_DIR` | `<tmpdir>/barnaby-mcp` | Directory for MCP Pi session files. Sessions expire after 30 minutes or on service restart. |
 
 See [MCP endpoint](mcp.md) for the `ask` tool, sessions, queue behavior, and a
 LibreChat example.
@@ -114,11 +115,14 @@ in a later mention.
 
 Recording a message starts the chat Pi process if it isn't running, but
 doesn't reset the idle timeout, which counts from the last turn. A process
-started only to record messages is stopped without idle compaction. After
-`!restart` or an idle reset, messages keep going to the old session until the
-next turn starts the fresh one, because Pi doesn't save a session to disk
-before its first turn. The old session file keeps them, but the fresh
-session doesn't see them.
+started only to record messages is stopped without idle compaction. In
+ephemeral mode, the first message after expiration or `!restart` starts a
+new session, even if it doesn't call the model.
+
+With persistent sessions, after `!restart` or an idle reset, messages keep
+going to the old session until the next turn starts the fresh one, because
+Pi doesn't save a session to disk before its first turn. The old session
+file keeps them, but the fresh session doesn't see them.
 
 Only allowed senders contribute room context. If `BARNABY_ALLOWED_USERS` is
 unset, everyone is allowed; set it when other room members should not be able to
@@ -235,9 +239,10 @@ run after a provider error, and handles later runs for
 `BARNABY_BACKGROUND_FALLBACK_PI_PROVIDER` defaults to the background provider.
 See [Reminders](reminders.md#background-session).
 
-Background session files live in `BARNABY_BACKGROUND_PI_SESSION_DIR`, which
-defaults to `<tmpdir>/barnaby-background`. They are disposable and age out with
-normal `/tmp` cleanup.
+Background runs don't save transcripts. On startup Barnaby deletes old Pi
+transcripts in `BARNABY_BACKGROUND_PI_SESSION_DIR` (default
+`<tmpdir>/barnaby-background`) and `BARNABY_MCP_SESSION_DIR`. Give each
+instance its own directories, separate from chat and voice.
 
 When the HTTP listener is enabled, voice turns use another Pi session under
 `<BARNABY_PI_SESSION_DIR>/voice`. The voice worker inherits the chat provider,

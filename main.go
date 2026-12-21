@@ -222,7 +222,7 @@ func wireServices(
 
 	b, err := createMatrixBackend(cfg,
 		func(ctx context.Context, msg matrix.Message) { app.HandleMessage(ctx, msg) },
-		func(_ string) { svc.worker.Restart() },
+		func(_ string) { svc.worker.Restart(ctx) },
 	)
 	if err != nil {
 		return services{}, err
@@ -241,6 +241,10 @@ func wireServices(
 	workers := []*Worker{svc.worker, svc.backgroundWorker, svc.voiceWorker, svc.mcpWorker}
 	for _, worker := range workers {
 		wireWorker(worker, app, b)
+	}
+
+	if err := svc.initSessions(ctx, cfg); err != nil {
+		return services{}, err
 	}
 
 	configureWorkerPrompts(app, cfg.HTTP.VoicePrompt, svc.worker, svc.backgroundWorker, svc.voiceWorker, svc.mcpWorker)

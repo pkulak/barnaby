@@ -158,7 +158,7 @@ func (w *Worker) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			w.stopPi()
+			w.stopPi(ctx)
 			slog.Info("worker: stopped")
 
 			return
@@ -208,8 +208,20 @@ func (w *Worker) IsActive() bool {
 // the same on-disk session (pi persists sessions as jsonl files that
 // --continue picks up), so a user stuck at a 429 context-limit wall
 // would restart straight back into it.
-func (w *Worker) Restart() {
+func (w *Worker) Restart(ctx context.Context) {
 	w.mu.Lock()
+	if w.piCfg.Ephemeral {
+		defer w.mu.Unlock()
+
+		if w.currentCancel != nil {
+			w.currentCancel()
+		}
+
+		w.forget(ctx)
+
+		return
+	}
+
 	w.freshStart = true
 	cancel := w.currentCancel
 	pi := w.pi
@@ -290,7 +302,7 @@ func (w *Worker) SkillsSummary() string {
 
 // StartIdleReaper kills the pi process after the configured idle timeout.
 func (w *Worker) StartIdleReaper(ctx context.Context) {
-	if w.piCfg.IdleTimeout <= 0 {
+	if w.piCfg.IdleTimeout <= 0 && w.mcpSessions == nil {
 		return
 	}
 
@@ -324,7 +336,7 @@ const compactIdleLimit = 7
 // opportunistic: a failure still reaps, and the idle condition is re-checked
 // after compaction so a message that arrives mid-summary keeps the process up.
 func (w *Worker) reapIfIdle(ctx context.Context) {
-	if !w.isIdle() {
+	if w.reapSessions(ctx) || !w.isIdle() {
 		return
 	}
 
@@ -354,7 +366,7 @@ func (w *Worker) reapIfIdle(ctx context.Context) {
 	}
 
 	slog.Info("worker: reaping idle pi process", "fresh_session", reset)
-	w.stopPi()
+	w.stopPi(ctx)
 }
 
 func (w *Worker) isIdle() bool {
@@ -490,6 +502,7 @@ func (w *Worker) processItem(ctx context.Context, item Inbox) bool {
 	defer cancel()
 
 	w.mu.Lock()
+	w.beginSession(ctx)
 	w.currentCancel = cancel
 	w.currentItemID = item.MessageID
 	w.mu.Unlock()
@@ -535,7 +548,7 @@ func (w *Worker) processItem(ctx context.Context, item Inbox) bool {
 	}
 
 	if itemCtx.Err() != nil {
-		w.stopPi()
+		w.stopPi(ctx)
 	}
 
 	return stopDraining
@@ -645,13 +658,13 @@ func (w *Worker) processRoomContext(ctx context.Context, item Inbox) {
 		if errors.Is(err, errRoomContextNotHandled) {
 			// Retrying would only start another model turn.
 			slog.Error("worker: dropped room message", "conversation", item.ConversationID, "error", err)
-			w.stopPi()
+			w.stopPi(ctx)
 
 			return
 		}
 
 		slog.Warn("worker: recording room message failed", "error", err)
-		w.stopPi()
+		w.stopPi(ctx)
 	}
 
 	slog.Error("worker: dropped room message", "conversation", item.ConversationID)
@@ -678,7 +691,7 @@ func (w *Worker) resetTriggerSession(ctx context.Context) {
 		}
 
 		slog.Warn("worker: failed to reset trigger session, restarting pi", "error", err)
-		w.stopPi()
+		w.stopPi(ctx)
 	}
 }
 
@@ -763,7 +776,7 @@ func (w *Worker) processVoicePrompt(ctx context.Context, item Inbox) {
 
 func (w *Worker) handleVoicePiError(ctx context.Context, requestID string, pi *PiProcess, err error) {
 	if isContextCancellation(ctx, err) {
-		w.stopPi()
+		w.stopPi(ctx)
 		w.voiceService.completeError(requestID, voiceCancellationError(ctx))
 
 		return
@@ -771,7 +784,7 @@ func (w *Worker) handleVoicePiError(ctx context.Context, requestID string, pi *P
 
 	var providerErr *providerError
 	if !errors.As(err, &providerErr) && pi != nil {
-		w.stopPi()
+		w.stopPi(ctx)
 	}
 
 	slog.Error("voice worker: pi prompt failed", "request_id", requestID, "error", err)
@@ -1012,7 +1025,7 @@ func (w *Worker) handlePiError(ctx context.Context, item Inbox, convID, label st
 	slog.Error("worker: "+label, "source", item.Source, "error", err)
 
 	if killPi {
-		w.stopPi()
+		w.stopPi(ctx)
 	}
 
 	if item.Source == sourceUser {
@@ -1071,7 +1084,7 @@ func (w *Worker) sendWithRetry(
 	}
 
 	slog.Info("worker: pi exited, starting fresh process")
-	w.stopPi()
+	w.stopPi(ctx)
 
 	pi, err = w.ensurePi(ctx)
 	if err != nil {
@@ -1149,8 +1162,15 @@ func (w *Worker) livePi(turn bool) *PiProcess {
 	return w.pi
 }
 
-func (w *Worker) stopPi() {
+func (w *Worker) stopPi(ctx context.Context) {
 	w.mu.Lock()
+	if w.piCfg.Ephemeral {
+		w.forget(ctx)
+		w.mu.Unlock()
+
+		return
+	}
+
 	pi := w.pi
 	w.pi = nil
 	w.mu.Unlock()

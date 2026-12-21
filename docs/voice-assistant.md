@@ -300,9 +300,9 @@ accepted through Matrix instead:
 | `!voice-restart` | Abort pending turns, clear the queue, and start a fresh voice session on the next request |
 | `!voice-compact` | Compact the active voice session and post the summary to Matrix |
 
-A normal service restart resumes the voice session stored under the configured
-Pi session directory. Use `!voice-restart` when you intentionally want to
-discard that context.
+A service restart resumes the voice session unless you're using
+[ephemeral mode](memory.md#ephemeral-sessions), where each restart starts
+fresh. Use `!voice-restart` to discard voice context immediately.
 
 ## Security and privacy
 

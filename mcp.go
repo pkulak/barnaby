@@ -429,8 +429,8 @@ type mcpSession struct {
 	lastUsed time.Time
 }
 
-// mcpSessionStore maps MCP session keys to Pi session files in memory. Only
-// the MCP worker goroutine uses it, so it needs no locking.
+// The worker owns the map during a request. The idle reaper can expire
+// sessions between requests while holding the worker lock.
 type mcpSessionStore struct {
 	now      func() time.Time
 	sessions map[mcpSessionKey]mcpSession
@@ -449,6 +449,8 @@ func newMCPSessionStore() *mcpSessionStore {
 // session is switched to when it is not already loaded; otherwise pi starts a
 // new session.
 func (s *mcpSessionStore) prepare(ctx context.Context, pi *PiProcess, key mcpSessionKey) (string, error) {
+	s.expire()
+
 	loaded := ""
 	if s.loadedPi == pi {
 		loaded = s.loadedFile
@@ -456,7 +458,7 @@ func (s *mcpSessionStore) prepare(ctx context.Context, pi *PiProcess, key mcpSes
 
 	s.loadedPi, s.loadedFile = pi, ""
 
-	if session, ok := s.sessions[key]; ok && s.now().Sub(session.lastUsed) <= mcpSessionTTL {
+	if session, ok := s.sessions[key]; ok {
 		if err := s.switchTo(ctx, pi, key, session.file, loaded); err != nil {
 			return "", err
 		}
@@ -494,7 +496,7 @@ func (s *mcpSessionStore) switchTo(ctx context.Context, pi *PiProcess, key mcpSe
 
 	if err := pi.SwitchSession(ctx, file); err != nil {
 		if ctx.Err() == nil {
-			delete(s.sessions, key)
+			s.remove(key)
 		}
 
 		return fmt.Errorf("switching MCP session: %w", err)
@@ -503,18 +505,18 @@ func (s *mcpSessionStore) switchTo(ctx context.Context, pi *PiProcess, key mcpSe
 	return nil
 }
 
-// commit records a completed turn and forgets expired sessions. Expired
-// session files are left on disk.
-func (s *mcpSessionStore) commit(key mcpSessionKey, file string) {
-	now := s.now()
+func (s *mcpSessionStore) remove(key mcpSessionKey) {
+	removeTranscript(s.sessions[key].file)
+	delete(s.sessions, key)
+}
 
-	for k, session := range s.sessions {
+func (s *mcpSessionStore) expire() {
+	now := s.now()
+	for key, session := range s.sessions {
 		if now.Sub(session.lastUsed) > mcpSessionTTL {
-			delete(s.sessions, k)
+			s.remove(key)
 		}
 	}
-
-	s.sessions[key] = mcpSession{file: file, lastUsed: now}
 }
 
 func (w *Worker) processMCPRequest(ctx context.Context, item Inbox) {
@@ -608,6 +610,10 @@ func (w *Worker) runMCPTurn(ctx context.Context, key mcpSessionKey, prompt strin
 
 	reply, err := pi.sendAndWait(ctx, injectTimestamp(prompt), nil)
 	if err != nil {
+		if _, exists := w.mcpSessions.sessions[key]; !exists {
+			removeTranscript(sessionFile)
+		}
+
 		return pi, "", err
 	}
 
@@ -615,14 +621,14 @@ func (w *Worker) runMCPTurn(ctx context.Context, key mcpSessionKey, prompt strin
 	w.lastUse = time.Now()
 	w.mu.Unlock()
 
-	w.mcpSessions.commit(key, sessionFile)
+	w.mcpSessions.sessions[key] = mcpSession{file: sessionFile, lastUsed: w.mcpSessions.now()}
 
 	return pi, w.prepareVoiceReply(ctx, pi, reply), nil
 }
 
 func (w *Worker) handleMCPError(ctx context.Context, callID string, pi *PiProcess, err error) {
 	if isContextCancellation(ctx, err) {
-		w.stopPi()
+		w.stopPi(ctx)
 
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			w.mcpService.fail(callID, errMCPTimeout)
@@ -635,7 +641,7 @@ func (w *Worker) handleMCPError(ctx context.Context, callID string, pi *PiProces
 
 	var providerErr *providerError
 	if !errors.As(err, &providerErr) && pi != nil {
-		w.stopPi()
+		w.stopPi(ctx)
 	}
 
 	slog.Error("MCP worker: request failed", "call_id", callID, "error", err)

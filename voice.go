@@ -516,7 +516,7 @@ func (v *VoiceService) restart(ctx context.Context) error {
 	}
 	v.mu.Unlock()
 
-	v.worker.Restart()
+	v.worker.Restart(ctx)
 	err := v.inbox.DeleteAllVoice(ctx)
 
 	v.mu.Lock()

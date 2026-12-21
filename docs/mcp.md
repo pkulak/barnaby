@@ -124,8 +124,8 @@ that, the next request for the same key starts a new session. Barnaby keeps the
 mapping from keys to session files in memory only, so a restart starts every
 key fresh.
 
-Session files are written to `BARNABY_MCP_SESSION_DIR`. Barnaby never deletes
-them; the default temp directory is left to normal `/tmp` cleanup. The MCP Pi
+Barnaby deletes transcripts in `BARNABY_MCP_SESSION_DIR` when sessions expire
+and on service startup. Use a dedicated directory for each instance. The MCP Pi
 process is stopped after the normal idle timeout, but it is never compacted
 while idle.
 

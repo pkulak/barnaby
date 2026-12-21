@@ -13,7 +13,11 @@ import (
 func newTestDB(ctx context.Context, t *testing.T) *sql.DB {
 	t.Helper()
 
-	return newTestDBAt(ctx, t, ":memory:")
+	db := newTestDBAt(ctx, t, ":memory:")
+	// Each SQLite :memory: connection has its own database.
+	db.SetMaxOpenConns(1)
+
+	return db
 }
 
 // newTestDBAt opens a SQLite DB at path (or ":memory:"), applies the schema

@@ -13,6 +13,9 @@ SELECT message_id FROM sent_messages WHERE conversation_id = ?;
 -- name: CountOutbox :one
 SELECT count(*) FROM sent_messages WHERE conversation_id = ?;
 
+-- name: ClearOutbox :exec
+DELETE FROM sent_messages;
+
 -- name: DeleteOldestOutbox :exec
 DELETE FROM sent_messages
 WHERE rowid IN (

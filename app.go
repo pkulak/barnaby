@@ -155,6 +155,7 @@ func (a *App) SetGroupTriggerScript(script string) { a.groupTriggerScript = scri
 
 // HandleMessage dispatches commands and enqueues normal Matrix messages.
 func (a *App) HandleMessage(ctx context.Context, msg matrix.Message) { //nolint:cyclop // commands intentionally stay explicit
+	a.worker.beginChat(ctx)
 	// Record the incoming message so future reply-to references can quote it.
 	a.outbox.Put(ctx, msg.ConversationID, msg.MessageID, msg.Text)
 
@@ -204,7 +205,7 @@ func (a *App) handleHelp(ctx context.Context, msg matrix.Message) {
 
 func (a *App) handleRestart(ctx context.Context, msg matrix.Message) {
 	a.matrix.ResetConversation(ctx, msg.ConversationID)
-	a.worker.Restart()
+	a.worker.Restart(ctx)
 	a.matrix.SendMessage(ctx, msg.ConversationID, "Session restarted. Next message starts a fresh session (previous context discarded).", "")
 }
 
@@ -225,7 +226,7 @@ func (a *App) handleBackgroundRestart(ctx context.Context, msg matrix.Message) {
 		return
 	}
 
-	a.backgroundWorker.Restart()
+	a.backgroundWorker.Restart(ctx)
 	a.matrix.SendMessage(ctx, msg.ConversationID, "Background session restarted. Next background task starts fresh.", "")
 }
 
