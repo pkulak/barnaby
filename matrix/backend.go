@@ -75,7 +75,8 @@ To mention a user whose Matrix ID you know, write
 guess Matrix IDs.
 
 Files users send are downloaded and appear as
-"[User sent a file (<caption>): <path>]"; open them with the read tool.`
+"[User sent a file (<caption>): <path>]"; open them with the read tool.
+Downloads expire after 24 hours. If a file has expired, ask the user to resend it.`
 )
 
 // Config holds Matrix-specific configuration.
@@ -208,6 +209,8 @@ func (b *Backend) Run(ctx context.Context) error {
 
 		return true
 	})
+
+	go cleanAttachments(ctx, b.cfg.SessionBaseDir)
 
 	slog.Info("starting matrix sync", "user_id", b.userID)
 
@@ -997,11 +1000,66 @@ func attachmentURL(msg *event.MessageEventContent) (id.ContentURIString, bool) {
 	return msg.URL, false
 }
 
+const attachmentDir = "attachments"
+
+func cleanAttachments(ctx context.Context, sessionDir string) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+
+	for {
+		removeExpiredAttachments(filepath.Join(sessionDir, attachmentDir), time.Now().Add(-24*time.Hour))
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func removeExpiredAttachments(dir string, cutoff time.Time) {
+	// Never follow a replacement directory symlink when deleting files.
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	if err != nil || !info.IsDir() {
+		slog.Warn("cannot inspect attachment directory", "path", dir, "error", err)
+
+		return
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		slog.Warn("cannot list attachments", "error", err)
+
+		return
+	}
+
+	for _, entry := range entries {
+		file, err := entry.Info()
+		if err != nil {
+			slog.Warn("cannot inspect attachment", "name", entry.Name(), "error", err)
+
+			continue
+		}
+
+		if !file.Mode().IsRegular() || !file.ModTime().Before(cutoff) {
+			continue
+		}
+
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+			slog.Warn("cannot remove expired attachment", "name", entry.Name(), "error", err)
+		}
+	}
+}
+
 // attachmentDestPath creates a unique file path for a downloaded attachment.
 // It uses os.CreateTemp to avoid collisions when multiple attachments share
 // the same filename.
 func attachmentDestPath(sessionBaseDir string, msg *event.MessageEventContent) (string, error) {
-	downloadDir := filepath.Join(sessionBaseDir, "attachments")
+	downloadDir := filepath.Join(sessionBaseDir, attachmentDir)
 	if err := os.MkdirAll(downloadDir, 0o755); err != nil {
 		return "", fmt.Errorf("creating attachments dir: %w", err)
 	}

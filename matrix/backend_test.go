@@ -3,6 +3,7 @@ package matrix
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -19,6 +20,40 @@ import (
 )
 
 const testThumbnailURI = "mxc://example.org/thumbnail"
+
+func TestRemoveExpiredAttachments(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	cutoff := time.Now().Add(-24 * time.Hour)
+	download := func() string {
+		t.Helper()
+
+		path, err := attachmentDestPath(base, &event.MessageEventContent{FileName: "photo.jpg"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+
+	old, recent := download(), download()
+
+	expired := cutoff.Add(-time.Hour)
+	if err := os.Chtimes(old, expired, expired); err != nil {
+		t.Fatal(err)
+	}
+
+	removeExpiredAttachments(filepath.Dir(old), cutoff)
+
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected expired download to be removed, got %v", err)
+	}
+
+	if _, err := os.Stat(recent); err != nil {
+		t.Errorf("recent download: %v", err)
+	}
+}
 
 func TestSendReaction(t *testing.T) {
 	t.Parallel()
