@@ -1,6 +1,8 @@
 ---
 name: weather
 description: Weather, forecasts, precipitation timing, AQI, and alerts for home or elsewhere.
+metadata:
+  requires-env: TOMORROWIO_API_KEY
 ---
 
 # Weather

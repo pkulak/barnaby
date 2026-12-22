@@ -306,6 +306,25 @@ func TestMatrixConfig_AllowedUsersParsing(t *testing.T) {
 	}
 }
 
+func TestDiscoverSkills_RequiredEnv(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := writeTestSkill(t, dir, "calendar", "---\nmetadata:\n  requires-env: URL, KEY\n---\n# Calendar\n")
+	values := map[string]string{"URL": "https://example.org"}
+	env := envReader{getenv: func(key string) string { return values[key] }}
+
+	if skills := discoverSkills(dir, env); len(skills) != 0 {
+		t.Fatalf("missing KEY: got %v, want no skills", skills)
+	}
+
+	values["KEY"] = "configured"
+
+	if skills := discoverSkills(dir, env); len(skills) != 1 || skills[0] != path {
+		t.Fatalf("all variables set: got %v, want [%s]", skills, path)
+	}
+}
+
 func TestDiscoverSkills_Symlinks(t *testing.T) {
 	t.Parallel()
 
@@ -321,7 +340,7 @@ func TestDiscoverSkills_Symlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	skills := discoverSkills(skillsDir)
+	skills := discoverSkills(skillsDir, envReader{getenv: os.Getenv})
 	if len(skills) != 1 {
 		t.Fatalf("got %d skills, want 1: %v", len(skills), skills)
 	}

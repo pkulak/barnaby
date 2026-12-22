@@ -19,7 +19,7 @@ buildGoModule (finalAttrs: {
       ./../extensions/room-context.ts
     ];
   };
-  vendorHash = "sha256-JZNOOJH1bkABgzLKq7c19b9cdQ4nBXUMRiHn/tNbluE=";
+  vendorHash = "sha256-yQszgKNmtkk+rmzVViDvaDqVKYoXJPtxIaf/20pH1ns=";
   subPackages = [ "." ];
   tags = [ "goolm" ];
 

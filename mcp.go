@@ -371,56 +371,14 @@ func readSkillFrontmatter(skillPath string) (string, string) {
 	skillFile := filepath.Join(skillPath, "SKILL.md")
 	name := filepath.Base(skillPath)
 
-	data, err := os.ReadFile(skillFile)
+	fields, err := loadSkillFrontmatter(skillFile)
 	if err != nil {
 		slog.Warn("failed to read skill for MCP tool description", "path", skillFile, "error", err)
 
 		return name, ""
 	}
 
-	fields := parseSkillFrontmatter(string(data))
-
-	return cmp.Or(fields["name"], name), fields["description"]
-}
-
-// parseSkillFrontmatter extracts top-level name and description values. It
-// handles single-line values and folded or literal block scalars, which covers
-// how skills are normally written, without a YAML dependency.
-func parseSkillFrontmatter(content string) map[string]string {
-	fields := map[string]string{}
-
-	frontmatter, ok := strings.CutPrefix(content, "---\n")
-	if !ok {
-		return fields
-	}
-
-	frontmatter, _, _ = strings.Cut(frontmatter, "\n---")
-
-	var blockKey string
-
-	for line := range strings.Lines(frontmatter) {
-		if indented := strings.TrimLeft(line, " \t") != line; blockKey != "" && indented {
-			fields[blockKey] = strings.TrimSpace(fields[blockKey] + " " + strings.TrimSpace(line))
-
-			continue
-		}
-
-		blockKey = ""
-
-		key, value, ok := strings.Cut(line, ":")
-		if !ok || (key != "name" && key != "description") {
-			continue
-		}
-
-		value = strings.TrimSpace(value)
-		if strings.HasPrefix(value, ">") || strings.HasPrefix(value, "|") {
-			blockKey, value = key, ""
-		}
-
-		fields[key] = strings.Trim(value, `"'`)
-	}
-
-	return fields
+	return cmp.Or(fields.Name, name), strings.TrimSpace(fields.Description)
 }
 
 // mcpSession is a Pi session file used for one MCP session key.

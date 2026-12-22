@@ -1,6 +1,8 @@
 ---
 name: calendar
 description: Read, add, change, or cancel calendar events, including one occurrence of a recurring event.
+metadata:
+  requires-env: CALDAV_URL,CALDAV_USERNAME,CALDAV_PASSWORD
 ---
 
 # Calendar

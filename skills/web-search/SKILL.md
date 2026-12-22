@@ -2,6 +2,8 @@
 name: web-search
 description: Search the web, news, images, videos, and podcasts with Kagi, for current information.
 compatibility: Requires Python 3 and the KAGI_KEY environment variable.
+metadata:
+  requires-env: KAGI_KEY
 ---
 
 # Web Search

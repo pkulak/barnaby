@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
@@ -96,7 +99,7 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
-	skills := discoverSkills(env.str("BARNABY_PI_SKILLS_DIR"))
+	skills := discoverSkills(env.str("BARNABY_PI_SKILLS_DIR"), env)
 	allowedUsers := parseAllowedUsers(env.list("BARNABY_ALLOWED_USERS"))
 	workingDir := env.or("BARNABY_PI_WORKING_DIR", "/var/lib/barnaby")
 
@@ -329,8 +332,36 @@ func (e envReader) duration(key string, def time.Duration) (time.Duration, error
 	return d, nil
 }
 
-// discoverSkills scans a directory for subdirectories containing SKILL.md.
-func discoverSkills(dir string) []string {
+type skillFrontmatter struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Metadata    struct {
+		RequiresEnv string `yaml:"requires-env"` //nolint:tagliatelle // Skill metadata uses kebab-case.
+	} `yaml:"metadata"`
+}
+
+func loadSkillFrontmatter(path string) (skillFrontmatter, error) {
+	var fields skillFrontmatter
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fields, fmt.Errorf("reading skill: %w", err)
+	}
+
+	if !bytes.HasPrefix(data, []byte("---\n")) && !bytes.HasPrefix(data, []byte("---\r\n")) {
+		return fields, nil
+	}
+
+	// The closing --- starts a second YAML document. Decode only the first.
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&fields); err != nil {
+		return fields, fmt.Errorf("parsing skill frontmatter: %w", err)
+	}
+
+	return fields, nil
+}
+
+// discoverSkills scans a directory for skills whose required environment is available.
+func discoverSkills(dir string, env envReader) []string {
 	if dir == "" {
 		return nil
 	}
@@ -350,9 +381,32 @@ func discoverSkills(dir string) []string {
 		skillPath := filepath.Join(dir, entry.Name())
 		skillFile := filepath.Join(skillPath, "SKILL.md")
 
-		if _, err := os.Stat(skillFile); err == nil {
-			skills = append(skills, skillPath)
+		fields, err := loadSkillFrontmatter(skillFile)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
+
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "warning: skipping skill %s: %v\n", skillPath, err)
+
+			continue
+		}
+
+		var missing []string
+
+		for _, key := range parseCommaSeparated(fields.Metadata.RequiresEnv) {
+			if env.str(key) == "" {
+				missing = append(missing, key)
+			}
+		}
+
+		if len(missing) > 0 {
+			fmt.Fprintf(os.Stderr, "warning: skipping skill %s: missing %s\n", skillPath, strings.Join(missing, ", "))
+
+			continue
+		}
+
+		skills = append(skills, skillPath)
 	}
 
 	return skills

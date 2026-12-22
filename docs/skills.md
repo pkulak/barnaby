@@ -60,7 +60,14 @@ Create a directory with a `SKILL.md`:
 ---
 name: my-skill
 description: What this skill does and when to use it
+metadata:
+  requires-env: API_URL,API_KEY
 ---
 
 Instructions for the agent on how to use this skill...
 ```
+
+`metadata.requires-env` is an optional, comma-separated list of environment
+variable names. At startup, Barnaby logs a warning and skips the skill for
+both Pi and MCP if any listed variable is unset or empty. Only list variables
+the whole skill needs.

@@ -1,6 +1,8 @@
 ---
 name: transcribe
 description: Transcribe voice messages and audio attachments to text. Use automatically on any audio.
+metadata:
+  requires-env: OPENROUTER_API_KEY
 ---
 
 # Transcribe

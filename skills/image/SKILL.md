@@ -1,6 +1,8 @@
 ---
 name: image
 description: Generate or edit images, only when explicitly asked to draw, create, or edit one.
+metadata:
+  requires-env: OPENROUTER_API_KEY
 ---
 
 # Image
