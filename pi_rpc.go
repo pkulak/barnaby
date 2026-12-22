@@ -461,6 +461,10 @@ func (e *providerError) Error() string {
 }
 
 func (e *providerError) userMessage() string {
+	if strings.HasPrefix(e.message, "openrouter API error (402):") {
+		return "Oh no! I don't have enough tokens for this request!"
+	}
+
 	return fmt.Sprintf("Request failed: %s\n\nTry `!compact` to shrink the context, or `!restart` for a clean session.", e.message)
 }
 

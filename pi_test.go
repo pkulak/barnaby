@@ -7,6 +7,15 @@ import (
 	"testing"
 )
 
+func TestOpenRouterQuotaMessage(t *testing.T) {
+	t.Parallel()
+
+	err := &providerError{message: `openrouter API error (402): {"message":"This request requires more credits, or fewer max_tokens.","code":402}`}
+	if got := err.userMessage(); got != "Oh no! I don't have enough tokens for this request!" {
+		t.Fatalf("unexpected quota reply: %q", got)
+	}
+}
+
 // Event sequences taken from barnaby's journald on eve while Janet's
 // session was wedged past the long-context limit. The bug this pins
 // down: returning on the first error agent_end meant we re-prompted
