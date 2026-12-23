@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/pkulak/barnaby/matrix"
@@ -119,9 +118,6 @@ type App struct {
 	outbox              *outboxStore
 	groupTriggerScript  string
 	groupTriggerTimeout time.Duration
-
-	mu           sync.Mutex
-	groupHistory map[string][]groupHistoryEntry
 }
 
 // NewApp creates a new App. The db connection is shared with the inbox
@@ -133,7 +129,6 @@ func NewApp(matrixClient appMatrix, worker *Worker, inbox *InboxStore, db *sql.D
 		inbox:               inbox,
 		outbox:              newOutboxStore(db),
 		groupTriggerTimeout: defaultGroupTriggerTimeout,
-		groupHistory:        make(map[string][]groupHistoryEntry),
 	}
 }
 
@@ -324,7 +319,7 @@ func (a *App) handleSkills(ctx context.Context, msg matrix.Message) {
 
 func (a *App) handlePrompt(ctx context.Context, msg matrix.Message) {
 	deliver := msg.IsDM || a.checkGroupMessage(ctx, msg)
-	a.recordHistory(msg.ConversationID, senderLabel(msg), false, msg.Text)
+	a.recordHistory(ctx, msg.ConversationID, msg.MessageID, senderLabel(msg), false, msg.Text)
 
 	if !deliver {
 		slog.Debug("app: ignoring unaddressed group message",
@@ -399,19 +394,18 @@ func senderLabel(msg matrix.Message) string {
 	return msg.SenderID
 }
 
-// recordHistory appends to the room's recent messages, keeping the newest few.
-func (a *App) recordHistory(conversationID, from string, isBot bool, text string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	history := a.groupHistory[conversationID]
-	history = append(history, groupHistoryEntry{
-		from:  from,
-		isBot: isBot,
-		text:  truncateRunes(text, maxGroupHistoryRunes),
-		at:    time.Now(),
+func (a *App) recordHistory(ctx context.Context, conversationID, messageID, from string, isBot bool, text string) {
+	err := a.inbox.queries.RecordRoomMessage(ctx, RecordRoomMessageParams{
+		ConversationID: conversationID,
+		MessageID:      messageID,
+		Sender:         from,
+		IsBot:          isBot,
+		Text:           truncateRunes(text, maxGroupHistoryRunes),
+		SentAt:         time.Now().UnixMilli(),
 	})
-	a.groupHistory[conversationID] = history[max(0, len(history)-maxGroupHistory):]
+	if err != nil {
+		slog.Error("recording room history", "conversation", conversationID, "error", err)
+	}
 }
 
 // recordAgentActivity records what the bot posted in a room: its text, the
@@ -427,11 +421,11 @@ func (a *App) recordAgentActivity(ctx context.Context, conversationID, text stri
 	}
 
 	if text != "" {
-		a.recordHistory(conversationID, name, true, text)
+		a.recordHistory(ctx, conversationID, "", name, true, text)
 	}
 
 	for _, file := range files {
-		a.recordHistory(conversationID, name, true, "[sent a file: "+filepath.Base(file)+"]")
+		a.recordHistory(ctx, conversationID, "", name, true, "[sent a file: "+filepath.Base(file)+"]")
 	}
 }
 
@@ -442,12 +436,15 @@ func (a *App) checkGroupMessage(ctx context.Context, msg matrix.Message) bool {
 		return true
 	}
 
-	a.mu.Lock()
-	input := newGroupTriggerInput(a.groupHistory[msg.ConversationID], senderLabel(msg), msg.Text, time.Now())
-	a.mu.Unlock()
+	history, err := a.inbox.queries.RoomHistory(ctx, msg.ConversationID)
+	if err != nil {
+		slog.Error("reading group history, delivering message", "conversation", msg.ConversationID, "error", err)
 
-	// The input is logged with the decision, since the history lives only in
-	// memory and the decision can't be rerun without it.
+		return true
+	}
+
+	input := newGroupTriggerInput(history, senderLabel(msg), msg.Text, time.Now())
+
 	payload, err := json.Marshal(input)
 	if err != nil {
 		slog.Warn("group trigger input failed to encode, delivering message",
@@ -703,7 +700,7 @@ func (a *App) recordBackgroundReply(
 	a.recordRoomMessage(ctx, roomMessage{
 		ConversationID: conversationID,
 		MessageID:      messageID,
-		Speaker:        "you",
+		Speaker:        botSpeaker,
 		Worker:         "background",
 		SenderName:     name,
 		SenderID:       userID,

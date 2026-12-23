@@ -69,10 +69,6 @@ func (w *Worker) forget(ctx context.Context) {
 		return
 	}
 
-	w.app.mu.Lock()
-	clear(w.app.groupHistory)
-	w.app.mu.Unlock()
-
 	if err := w.inbox.queries.ClearOutbox(context.WithoutCancel(ctx)); err != nil {
 		slog.Error("clearing reply cache", "error", err)
 	}

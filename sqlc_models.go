@@ -8,6 +8,10 @@ import (
 	"database/sql"
 )
 
+type ChatRotation struct {
+	Pending int64
+}
+
 type Inbox struct {
 	ID             int64
 	Priority       int64
@@ -33,6 +37,16 @@ type Reminders struct {
 	ID     int64
 	FireAt string
 	Prompt string
+}
+
+type RoomHistory struct {
+	ID             int64
+	ConversationID string
+	MessageID      string
+	Sender         string
+	IsBot          bool
+	Text           string
+	SentAt         int64
 }
 
 type SentMessages struct {

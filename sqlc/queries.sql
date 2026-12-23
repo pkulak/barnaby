@@ -25,6 +25,22 @@ WHERE rowid IN (
     LIMIT ?
 );
 
+-- name: RecordRoomMessage :exec
+INSERT INTO room_history (conversation_id, message_id, sender, is_bot, text, sent_at)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: RoomHistory :many
+SELECT * FROM room_history WHERE conversation_id = ? ORDER BY id;
+
+-- name: ClearRoomHistory :exec
+DELETE FROM room_history;
+
+-- name: MarkChatRotation :exec
+INSERT OR IGNORE INTO chat_rotation (pending) VALUES (1);
+
+-- name: TakeChatRotation :execrows
+DELETE FROM chat_rotation;
+
 -- name: EnqueueInbox :exec
 INSERT INTO inbox (
     priority, source, content, reply_to, conversation_id, message_id, is_group

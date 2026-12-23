@@ -52,6 +52,15 @@ func (q *Queries) ClearOutbox(ctx context.Context) error {
 	return err
 }
 
+const clearRoomHistory = `-- name: ClearRoomHistory :exec
+DELETE FROM room_history
+`
+
+func (q *Queries) ClearRoomHistory(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearRoomHistory)
+	return err
+}
+
 const completeInbox = `-- name: CompleteInbox :execrows
 DELETE FROM inbox WHERE id = ?
 `
@@ -412,6 +421,15 @@ func (q *Queries) ListRecurringReminders(ctx context.Context) ([]RecurringRemind
 	return items, nil
 }
 
+const markChatRotation = `-- name: MarkChatRotation :exec
+INSERT OR IGNORE INTO chat_rotation (pending) VALUES (1)
+`
+
+func (q *Queries) MarkChatRotation(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, markChatRotation)
+	return err
+}
+
 const nextReminder = `-- name: NextReminder :one
 SELECT CAST(unixepoch(fire_at) AS INTEGER) AS due
 FROM reminders WHERE unixepoch(fire_at) IS NOT NULL
@@ -423,6 +441,32 @@ func (q *Queries) NextReminder(ctx context.Context) (int64, error) {
 	var due int64
 	err := row.Scan(&due)
 	return due, err
+}
+
+const recordRoomMessage = `-- name: RecordRoomMessage :exec
+INSERT INTO room_history (conversation_id, message_id, sender, is_bot, text, sent_at)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type RecordRoomMessageParams struct {
+	ConversationID string
+	MessageID      string
+	Sender         string
+	IsBot          bool
+	Text           string
+	SentAt         int64
+}
+
+func (q *Queries) RecordRoomMessage(ctx context.Context, arg RecordRoomMessageParams) error {
+	_, err := q.db.ExecContext(ctx, recordRoomMessage,
+		arg.ConversationID,
+		arg.MessageID,
+		arg.Sender,
+		arg.IsBot,
+		arg.Text,
+		arg.SentAt,
+	)
+	return err
 }
 
 const resetClaimedTriggers = `-- name: ResetClaimedTriggers :execrows
@@ -474,6 +518,53 @@ func (q *Queries) RestoreInbox(ctx context.Context, arg RestoreInboxParams) erro
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const roomHistory = `-- name: RoomHistory :many
+SELECT id, conversation_id, message_id, sender, is_bot, text, sent_at FROM room_history WHERE conversation_id = ? ORDER BY id
+`
+
+func (q *Queries) RoomHistory(ctx context.Context, conversationID string) ([]RoomHistory, error) {
+	rows, err := q.db.QueryContext(ctx, roomHistory, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RoomHistory
+	for rows.Next() {
+		var i RoomHistory
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.MessageID,
+			&i.Sender,
+			&i.IsBot,
+			&i.Text,
+			&i.SentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const takeChatRotation = `-- name: TakeChatRotation :execrows
+DELETE FROM chat_rotation
+`
+
+func (q *Queries) TakeChatRotation(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeChatRotation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const upsertOutbox = `-- name: UpsertOutbox :exec

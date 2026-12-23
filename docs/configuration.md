@@ -7,7 +7,7 @@ Send these as plain text messages in any conversation with the bot:
 | Command | Description |
 |---|---|
 | `!help` | Show available commands |
-| `!restart` | Start a fresh chat session. In ephemeral mode this also clears the reply cache. |
+| `!restart` | Start a fresh chat session and clear recent history for all rooms. In ephemeral mode this also clears the reply cache. |
 | `!stop` | Abort the currently running agent turn |
 | `!compact` | Compact conversation context to reduce token usage |
 | `!skills` | List the skills loaded for this bot instance |
@@ -115,14 +115,11 @@ in a later mention.
 
 Recording a message starts the chat Pi process if it isn't running, but
 doesn't reset the idle timeout, which counts from the last turn. A process
-started only to record messages is stopped without idle compaction. In
-ephemeral mode, the first message after rotation or `!restart` starts a
-new session, even if it doesn't call the model.
+started only to record messages is stopped without idle compaction.
 
-With ephemeral mode off, after `!restart` or an idle reset, messages keep
-going to the old session until the next turn starts the fresh one, because
-Pi doesn't save a session to disk before its first turn. The old session
-file keeps them, but the fresh session doesn't see them.
+After automatic rotation, Barnaby includes recent messages from the room
+that starts the next chat turn. This works even if Barnaby restarts before
+that turn. Use `!restart` to start fresh without carrying anything over.
 
 Only allowed senders contribute room context. If `BARNABY_ALLOWED_USERS` is
 unset, everyone is allowed; set it when other room members should not be able to
@@ -150,7 +147,7 @@ History is oldest first and holds the last 20 messages in the room, including
 the bot's own replies, files (`[sent a file: plan.pdf]`), and reactions
 (`[reacted 👍 to: thanks!]`). Each entry is cut to 500 characters. `ago` is
 measured from the current message, in whole units (`45s`, `2m`, `3h`, `2d`).
-The history lives in memory, so it starts empty after a restart.
+History survives service restarts and automatic session rotation. `!restart` clears it.
 
 Exit `0` to send the message to the agent and `1` to skip it. Skipped messages
 are still recorded in the chat session, as above. Each decision's log line

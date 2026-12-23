@@ -12,9 +12,9 @@ services.barnaby.instances.barnaby.memory.enable = true;
 
 Barnaby keeps one chat transcript and one voice transcript on disk. Both resume after an idle shutdown or a service restart. Neither gets archived or turned into notes.
 
-When a session goes idle (30 minutes by default), Barnaby compacts it if it has at least 32,000 tokens or Pi can't report the size. If that would be the seventh compaction, Barnaby deletes the transcript instead. The next message starts a new conversation.
+When a session goes idle (30 minutes by default), Barnaby compacts it if it has at least 32,000 tokens or Pi can't report the size. If that would be the seventh compaction, Barnaby deletes the transcript instead. The first chat turn after rotation includes recent messages from that room.
 
-Use `!restart` or `!voice-restart` to delete the corresponding transcript immediately. When a chat session ends, Barnaby also clears the Matrix reply cache and recent group messages. It can no longer quote messages from that session.
+Use `!restart` or `!voice-restart` to delete the corresponding transcript immediately. Chat rotation clears the Matrix reply cache. `!restart` clears both the reply cache and recent history in all rooms.
 
 **Turning memory off deletes all but the most recently modified chat and voice transcripts on the next startup.** Existing notes and compressed archives stay in place.
 

@@ -13,18 +13,8 @@ import (
 
 const (
 	defaultGroupTriggerTimeout = 10 * time.Second
-	maxGroupHistory            = 20
 	maxGroupHistoryRunes       = 500
 )
-
-// groupHistoryEntry is one recent room message, kept in memory so the group
-// trigger script can see what led up to the current message.
-type groupHistoryEntry struct {
-	from  string
-	isBot bool
-	text  string
-	at    time.Time
-}
 
 type groupTriggerInput struct {
 	History []groupTriggerHistory `json:"history"`
@@ -43,7 +33,7 @@ type groupTriggerMessage struct {
 	Text string `json:"text"`
 }
 
-func newGroupTriggerInput(history []groupHistoryEntry, from, text string, now time.Time) groupTriggerInput {
+func newGroupTriggerInput(history []RoomHistory, from, text string, now time.Time) groupTriggerInput {
 	input := groupTriggerInput{
 		History: make([]groupTriggerHistory, 0, len(history)),
 		Message: groupTriggerMessage{From: from, Text: text},
@@ -51,10 +41,10 @@ func newGroupTriggerInput(history []groupHistoryEntry, from, text string, now ti
 
 	for _, entry := range history {
 		input.History = append(input.History, groupTriggerHistory{
-			From:  entry.from,
-			IsBot: entry.isBot,
-			Ago:   formatAgo(now.Sub(entry.at)),
-			Text:  entry.text,
+			From:  entry.Sender,
+			IsBot: entry.IsBot,
+			Ago:   formatAgo(now.Sub(time.UnixMilli(entry.SentAt))),
+			Text:  entry.Text,
 		})
 	}
 

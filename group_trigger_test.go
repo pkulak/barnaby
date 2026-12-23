@@ -197,22 +197,26 @@ func TestApp_RecordHistoryBounded(t *testing.T) {
 
 	app, _ := newTestApp(t)
 
+	const maxGroupHistory = 20
+
 	for i := range maxGroupHistory + 5 {
-		app.recordHistory(familyRoom, "Gwen", false, strings.Repeat("x", i))
+		app.recordHistory(t.Context(), familyRoom, "", "Gwen", false, strings.Repeat("x", i))
 	}
 
-	app.recordHistory(familyRoom, "Gwen", false, strings.Repeat("é", maxGroupHistoryRunes+1))
+	app.recordHistory(t.Context(), familyRoom, "", "Gwen", false, strings.Repeat("é", maxGroupHistoryRunes+1))
 
-	history := app.groupHistory[familyRoom]
+	history, err := app.inbox.queries.RoomHistory(t.Context(), familyRoom)
+	must(t, err)
+
 	if len(history) != maxGroupHistory {
 		t.Fatalf("history length = %d, want %d", len(history), maxGroupHistory)
 	}
 
-	if want := strings.Repeat("x", 6); history[0].text != want {
-		t.Errorf("oldest entry = %q, want %q", history[0].text, want)
+	if want := strings.Repeat("x", 6); history[0].Text != want {
+		t.Errorf("oldest entry = %q, want %q", history[0].Text, want)
 	}
 
-	if want := strings.Repeat("é", maxGroupHistoryRunes) + "…"; history[len(history)-1].text != want {
+	if want := strings.Repeat("é", maxGroupHistoryRunes) + "…"; history[len(history)-1].Text != want {
 		t.Errorf("long entry was not truncated to %d runes", maxGroupHistoryRunes)
 	}
 }
@@ -244,15 +248,17 @@ func TestApp_VoiceDeliveryRecordsHistory(t *testing.T) {
 	app.deliverVoiceToMatrix(ctx, familyRoom, "Lights are off.", []string{"/tmp/floor.png"})
 	app.deliverVoiceFiles(ctx, familyRoom, "", []string{"/tmp/receipt.pdf"})
 
-	history := app.groupHistory[familyRoom]
+	history, err := app.inbox.queries.RoomHistory(t.Context(), familyRoom)
+	must(t, err)
+
 	got := make([]string, 0, len(history))
 
 	for _, entry := range history {
-		if !entry.isBot || entry.from != "Barnaby" {
+		if !entry.IsBot || entry.Sender != "Barnaby" {
 			t.Errorf("entry %+v, want a Barnaby bot entry", entry)
 		}
 
-		got = append(got, entry.text)
+		got = append(got, entry.Text)
 	}
 
 	want := []string{"[sent a file: floor.png]", "Lights are off.", "[sent a file: receipt.pdf]"}

@@ -5,6 +5,29 @@ CREATE TABLE IF NOT EXISTS sent_messages (
     PRIMARY KEY (conversation_id, message_id)
 );
 
+CREATE TABLE IF NOT EXISTS room_history (
+    id              INTEGER PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    message_id      TEXT NOT NULL,
+    sender          TEXT NOT NULL,
+    is_bot          BOOLEAN NOT NULL,
+    text            TEXT NOT NULL,
+    sent_at         INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS room_history_by_room ON room_history (conversation_id, id);
+
+CREATE TRIGGER IF NOT EXISTS trim_room_history AFTER INSERT ON room_history
+BEGIN
+    DELETE FROM room_history WHERE id IN (
+        SELECT id FROM room_history WHERE conversation_id = NEW.conversation_id
+        ORDER BY id DESC LIMIT -1 OFFSET 20
+    );
+END;
+
+-- A pod can sleep between automatic rotation and the next chat turn.
+CREATE TABLE IF NOT EXISTS chat_rotation (pending INTEGER PRIMARY KEY CHECK (pending = 1));
+
 CREATE TABLE IF NOT EXISTS reminders (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     fire_at  TEXT NOT NULL,  -- ISO 8601 UTC

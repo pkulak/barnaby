@@ -209,33 +209,17 @@ func (w *Worker) IsActive() bool {
 // --continue picks up), so a user stuck at a 429 context-limit wall
 // would restart straight back into it.
 func (w *Worker) Restart(ctx context.Context) {
-	w.mu.Lock()
-	if w.piCfg.Ephemeral {
-		defer w.mu.Unlock()
-
-		if w.currentCancel != nil {
-			w.currentCancel()
+	if !w.background && !w.voice && w.mcpSessions == nil {
+		if err := w.inbox.queries.ClearRoomHistory(ctx); err != nil {
+			slog.Error("clearing room history", "error", err)
 		}
 
-		w.forget(ctx)
-
-		return
+		if _, err := w.inbox.queries.TakeChatRotation(ctx); err != nil {
+			slog.Error("clearing chat rotation", "error", err)
+		}
 	}
 
-	w.freshStart = true
-	cancel := w.currentCancel
-	pi := w.pi
-	w.pi = nil
-	w.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
-
-	if pi != nil {
-		slog.Info("worker: stopping Pi process for restart")
-		pi.Kill()
-	}
+	w.resetSession(ctx)
 }
 
 // Compact enqueues a compact operation and waits for the result.
@@ -321,6 +305,36 @@ func (w *Worker) StartIdleReaper(ctx context.Context) {
 	}()
 }
 
+func (w *Worker) resetSession(ctx context.Context) {
+	w.mu.Lock()
+	if w.piCfg.Ephemeral {
+		defer w.mu.Unlock()
+
+		if w.currentCancel != nil {
+			w.currentCancel()
+		}
+
+		w.forget(ctx)
+
+		return
+	}
+
+	w.freshStart = true
+	cancel := w.currentCancel
+	pi := w.pi
+	w.pi = nil
+	w.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+
+	if pi != nil {
+		slog.Info("worker: stopping Pi process for restart")
+		pi.Kill()
+	}
+}
+
 // compactIdleMinTokens is the context size below which compacting an idle
 // session costs more than it saves. Compaction spends a summarization call to
 // shrink a context that only matters if the session is resumed. A zero count
@@ -359,19 +373,20 @@ func (w *Worker) reapIfIdle(ctx context.Context) {
 		return
 	}
 
-	if reset && w.piCfg.Ephemeral {
-		w.Restart(ctx)
+	slog.Info("worker: reaping idle pi process", "fresh_session", reset)
+
+	if reset {
+		if !w.voice {
+			if err := w.inbox.queries.MarkChatRotation(ctx); err != nil {
+				slog.Error("marking chat rotation", "error", err)
+			}
+		}
+
+		w.resetSession(ctx)
 
 		return
 	}
 
-	if reset {
-		w.mu.Lock()
-		w.freshStart = true
-		w.mu.Unlock()
-	}
-
-	slog.Info("worker: reaping idle pi process", "fresh_session", reset)
 	w.stopPi()
 }
 
@@ -629,6 +644,10 @@ func (w *Worker) processPrompt(ctx context.Context, item Inbox) bool {
 // sendTurn sends a user or trigger prompt. A failed trigger turn continues on
 // the fallback model.
 func (w *Worker) sendTurn(ctx context.Context, item Inbox, prompt string, onEvent func(rpcEvent)) (*PiProcess, string, error) {
+	if item.Source == sourceUser {
+		prompt = w.afterRotation(ctx, item, prompt)
+	}
+
 	pi, reply, err := w.sendWithRetry(ctx, prompt, onEvent)
 	if err != nil && item.Source == sourceTrigger {
 		reply, err = w.continueOnFallback(ctx, pi, err, onEvent)

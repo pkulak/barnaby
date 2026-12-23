@@ -22,7 +22,10 @@ import (
 //go:embed extensions/room-context.ts
 var roomContextExtension []byte
 
-const roomContextCommand = "/room-context "
+const (
+	roomContextCommand = "/room-context "
+	botSpeaker         = "you"
+)
 
 // roomMessage is one room event recorded as context. Its IDs are the short
 // ones the agent sees.
@@ -55,6 +58,51 @@ func (a *App) recordRoomMessage(ctx context.Context, msg roomMessage) {
 	a.worker.Notify()
 }
 
+// afterRotation supplies recent messages from the first caller's room only.
+// The current message and later queued messages are already in room_history.
+func (w *Worker) afterRotation(ctx context.Context, item Inbox, prompt string) string {
+	pending, err := w.inbox.queries.TakeChatRotation(ctx)
+	if err != nil {
+		slog.Error("checking chat rotation", "error", err)
+
+		return prompt
+	}
+
+	if pending == 0 {
+		return prompt
+	}
+
+	// A service restart may have lost the in-memory freshStart flag.
+	w.mu.Lock()
+	w.freshStart = true
+	w.mu.Unlock()
+
+	history, err := w.inbox.queries.RoomHistory(ctx, item.ConversationID)
+	if err != nil {
+		slog.Error("reading room history", "conversation", item.ConversationID, "error", err)
+
+		return prompt
+	}
+
+	var recent strings.Builder
+
+	for _, entry := range history {
+		if !entry.IsBot && entry.MessageID == item.MessageID {
+			return recent.String() + prompt
+		}
+
+		msg := roomMessage{SenderName: entry.Sender, Text: entry.Text, At: time.UnixMilli(entry.SentAt)}
+		if entry.IsBot {
+			msg.Speaker = botSpeaker
+		}
+
+		recent.WriteString(formatRoomMessage(msg))
+		recent.WriteByte('\n')
+	}
+
+	return prompt
+}
+
 // formatRoomMessage renders msg for the agent, for example:
 //
 //	<room-message from="Chase" room="The Fam !Lmhiri" time="2026-10-05T11:35-07:00" id="$GLmxZP">
@@ -74,8 +122,8 @@ func formatRoomMessage(msg roomMessage) string {
 		from = msg.SenderID
 	}
 
-	if msg.Speaker == "you" {
-		from = "you"
+	if msg.Speaker == botSpeaker {
+		from = botSpeaker
 		if msg.Worker != "" {
 			from += " (" + msg.Worker + ")"
 		}
