@@ -325,6 +325,17 @@ func TestDiscoverSkills_RequiredEnv(t *testing.T) {
 	}
 }
 
+func TestDiscoverSkills_IgnoresMarkdownBody(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := writeTestSkill(t, dir, "sports", "---\nname: sports\n---\n# Sports\n\nWatch a game.\n\nPoll every minute: send one alert.\n")
+
+	if skills := discoverSkills(dir, envReader{}); len(skills) != 1 || skills[0] != path {
+		t.Fatalf("got %v, want [%s]", skills, path)
+	}
+}
+
 func TestDiscoverSkills_Symlinks(t *testing.T) {
 	t.Parallel()
 

@@ -348,16 +348,27 @@ func loadSkillFrontmatter(path string) (skillFrontmatter, error) {
 		return fields, fmt.Errorf("reading skill: %w", err)
 	}
 
-	if !bytes.HasPrefix(data, []byte("---\n")) && !bytes.HasPrefix(data, []byte("---\r\n")) {
+	opening, body, ok := bytes.Cut(data, []byte("\n"))
+	if !ok || string(bytes.TrimSuffix(opening, []byte("\r"))) != "---" {
 		return fields, nil
 	}
 
-	// The closing --- starts a second YAML document. Decode only the first.
-	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&fields); err != nil {
-		return fields, fmt.Errorf("parsing skill frontmatter: %w", err)
+	// The YAML decoder can read ahead into the Markdown after the closing delimiter.
+	end := 0
+
+	for line := range bytes.Lines(body) {
+		if string(bytes.TrimRight(line, "\r\n")) == "---" {
+			if err := yaml.Unmarshal(body[:end], &fields); err != nil {
+				return fields, fmt.Errorf("parsing skill frontmatter: %w", err)
+			}
+
+			return fields, nil
+		}
+
+		end += len(line)
 	}
 
-	return fields, nil
+	return fields, errors.New("missing closing skill frontmatter delimiter")
 }
 
 // discoverSkills scans a directory for skills whose required environment is available.
