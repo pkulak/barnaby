@@ -190,9 +190,8 @@ in
         been idle for 3 days become markdown notes in `~/memory`, and their
         raw transcripts are compressed into `~/session-archive`. The agent's
         prompt gets instructions for searching the notes, and chat runs get
-        their index. With memory off, chat and voice sessions expire on idle.
-        Turning it off deletes existing chat and voice transcripts and the
-        Matrix reply cache on the next startup'';
+        their index. With memory off, Barnaby keeps only the latest chat
+        and voice transcripts and deletes older ones on startup'';
 
       model = lib.mkOption {
         type = lib.types.nullOr lib.types.str;

@@ -252,7 +252,7 @@ func wireServices(
 		wireWorker(worker, app, b)
 	}
 
-	if err := svc.initSessions(ctx, cfg); err != nil {
+	if err := initSessions(cfg); err != nil {
 		return services{}, err
 	}
 

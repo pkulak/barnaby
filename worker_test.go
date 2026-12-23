@@ -63,7 +63,7 @@ func newFakePiWorkerMode(t *testing.T, background bool) *Worker {
 
 	w.SetMatrix(stubMatrix{})
 	w.SetRoomID("room")
-	t.Cleanup(func() { w.stopPi(t.Context()) })
+	t.Cleanup(w.stopPi)
 
 	return w
 }
@@ -87,7 +87,7 @@ func newBlockedFakePiWorker(t *testing.T) *Worker {
 	})
 	w.SetMatrix(stubMatrix{})
 	w.SetRoomID("room")
-	t.Cleanup(func() { w.stopPi(t.Context()) })
+	t.Cleanup(w.stopPi)
 
 	return w
 }
@@ -111,7 +111,7 @@ func newBlockedBackgroundPiWorker(t *testing.T, inbox *InboxStore) *Worker {
 	}, "")
 	w.SetMatrix(stubMatrix{})
 	w.SetRoomID("room")
-	t.Cleanup(func() { w.stopPi(t.Context()) })
+	t.Cleanup(w.stopPi)
 
 	return w
 }
@@ -123,6 +123,7 @@ func TestInjectTimestamp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	now := time.Date(2026, 7, 15, 16, 32, 0, 0, zone)
 
 	for _, tt := range []struct{ prompt, want string }{
@@ -140,6 +141,7 @@ func TestInjectTimestamp(t *testing.T) {
 		if dt != "2026-07-15T16:32-07:00" {
 			t.Errorf("unexpected timestamp %q", dt)
 		}
+
 		rest, ok = strings.CutPrefix(rest, "timezone: America/Los_Angeles\n")
 		if !ok {
 			t.Fatalf("missing timezone in %q", got)
@@ -1089,7 +1091,7 @@ func TestWorker_StopPiKillsProcessTree(t *testing.T) {
 		t.Fatalf("grandchild %d not running before stopPi: %v", pid, err)
 	}
 
-	w.stopPi(t.Context())
+	w.stopPi()
 
 	// Kill() escalates to SIGKILL after 5s; allow a little slack for
 	// the kernel to reap. Poll instead of sleeping the full window so

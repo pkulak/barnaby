@@ -464,7 +464,7 @@ func TestMCPWorkerSessionSelection(t *testing.T) {
 		{name: "second key", key: bob, newSessions: 2, wantFileName: "session-2.jsonl"},
 		{name: "changed key", key: alice, newSessions: 2, switchedTo: []string{aliceFile}, wantFileName: "session-1.jsonl"},
 		{
-			name: "after restart", key: alice, before: func() { env.worker.stopPi(t.Context()) },
+			name: "after restart", key: alice, before: func() { env.worker.stopPi() },
 			newSessions: 2, switchedTo: []string{aliceFile, aliceFile}, wantFileName: "session-1.jsonl",
 		},
 		{

@@ -8,17 +8,17 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"time"
+	"slices"
 )
 
 // Background runs never resume, and MCP keys don't survive a restart.
-func (s services) initSessions(ctx context.Context, cfg *Config) error {
+func initSessions(cfg *Config) error {
 	for _, dir := range []string{cfg.BackgroundPi.SessionDir, cfg.MCPPi.SessionDir} {
 		if filepath.Clean(dir) == filepath.Clean(cfg.Pi.SessionDir) || filepath.Clean(dir) == filepath.Clean(cfg.VoicePi.SessionDir) {
 			return fmt.Errorf("temporary session directory %q overlaps chat or voice", dir)
 		}
 
-		if err := clearTranscripts(dir); err != nil {
+		if err := pruneTranscripts(dir, false); err != nil {
 			return err
 		}
 	}
@@ -27,35 +27,18 @@ func (s services) initSessions(ctx context.Context, cfg *Config) error {
 		return nil
 	}
 
-	// Discard transcripts from before memory was turned off, including
-	// voice transcripts when the HTTP listener is disabled.
 	for _, dir := range []string{cfg.Pi.SessionDir, cfg.VoicePi.SessionDir} {
-		if err := clearTranscripts(dir); err != nil {
+		if err := pruneTranscripts(dir, true); err != nil {
 			return err
 		}
 	}
 
-	s.worker.lastUse = time.Time{}
-
-	return s.worker.inbox.queries.ClearOutbox(ctx)
-}
-
-// Expire before resolving reply quotes or consulting group history, even
-// when the next message beats the reaper's one-minute tick.
-func (w *Worker) beginChat(ctx context.Context) {
-	if !w.piCfg.Ephemeral {
-		return
-	}
-
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	w.beginSession(ctx)
+	return nil
 }
 
 // Only touch the MCP map between requests. The worker owns it during a turn.
 // Return true if there is no further process reaping to do.
-func (w *Worker) reapSessions(ctx context.Context) bool {
+func (w *Worker) reapSessions() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -67,41 +50,21 @@ func (w *Worker) reapSessions(ctx context.Context) bool {
 		w.mcpSessions.expire()
 	}
 
-	if w.piCfg.Ephemeral && w.sessionEnded() {
-		w.forget(ctx)
-	}
-
-	return w.piCfg.Ephemeral || w.piCfg.IdleTimeout <= 0
+	return w.piCfg.IdleTimeout <= 0
 }
 
-func (w *Worker) sessionEnded() bool {
-	return (w.pi != nil && !w.pi.IsAlive()) ||
-		(!w.lastUse.IsZero() && w.piCfg.IdleTimeout > 0 && time.Since(w.lastUse) > w.piCfg.IdleTimeout)
-}
-
-func (w *Worker) beginSession(ctx context.Context) {
-	if !w.piCfg.Ephemeral {
-		return
-	}
-
-	if w.currentCancel == nil && w.sessionEnded() {
-		w.forget(ctx)
-	}
-
-	if w.lastUse.IsZero() {
-		w.lastUse = time.Now()
-	}
-}
-
-// The caller holds mu. Pi keeps the transcript in memory, so only the
-// chat worker's reply cache and group history need explicit cleanup.
+// The caller holds mu so Pi can't resume the transcript during deletion.
 func (w *Worker) forget(ctx context.Context) {
 	if w.pi != nil {
 		w.pi.Kill()
 		w.pi = nil
 	}
 
-	w.lastUse = time.Time{}
+	if err := pruneTranscripts(w.piCfg.SessionDir, false); err != nil {
+		slog.Error("deleting session transcripts", "dir", w.piCfg.SessionDir, "error", err)
+		w.freshStart = true
+	}
+
 	if w.voice {
 		return
 	}
@@ -129,28 +92,51 @@ func removeTranscript(path string) {
 	}
 }
 
+func pruneTranscripts(dir string, keepLatest bool) error {
+	files, err := transcripts(dir)
+	if err != nil {
+		return err
+	}
+
+	if keepLatest && len(files) > 0 {
+		slices.SortFunc(files, func(a, b os.FileInfo) int {
+			return b.ModTime().Compare(a.ModTime())
+		})
+
+		files = files[1:]
+	}
+
+	for _, file := range files {
+		if err := removeIfPresent(filepath.Join(dir, file.Name())); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // Session directories can also contain unrelated files. Only remove Pi
 // transcripts, never subdirectories, symlinks or arbitrary JSONL data.
-func clearTranscripts(dir string) error {
+func transcripts(dir string) ([]os.FileInfo, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("listing transcripts: %w", err)
+		return nil, fmt.Errorf("listing transcripts: %w", err)
 	}
+
+	var files []os.FileInfo
 
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".jsonl" {
 			continue
 		}
 
-		path := filepath.Join(dir, entry.Name())
-
-		f, err := os.Open(path)
+		f, err := os.Open(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return fmt.Errorf("opening transcript: %w", err)
+			return nil, fmt.Errorf("opening transcript: %w", err)
 		}
 
 		var header struct {
@@ -160,12 +146,17 @@ func clearTranscripts(dir string) error {
 		err = json.NewDecoder(f).Decode(&header)
 		f.Close()
 
-		if err == nil && header.Type == "session" {
-			if err := removeIfPresent(path); err != nil {
-				return err
-			}
+		if err != nil || header.Type != "session" {
+			continue
 		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return nil, fmt.Errorf("checking transcript timestamp: %w", err)
+		}
+
+		files = append(files, info)
 	}
 
-	return nil
+	return files, nil
 }

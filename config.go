@@ -67,7 +67,7 @@ type PiConfig struct {
 	Skills       []string
 	// CompactOnIdle reduces the context Pi loads when it resumes.
 	CompactOnIdle bool // BARNABY_PI_COMPACT_ON_IDLE
-	Ephemeral     bool // Keep chat and voice sessions in Pi process memory only.
+	Ephemeral     bool // Keep only the current chat and voice transcripts.
 	// NoContinue suppresses --continue when spawning pi. Background work sets
 	// this: each trigger gets a fresh session via new_session, so resuming the
 	// previous run's file would only load context that is about to be discarded.
@@ -194,6 +194,7 @@ func (m MatrixConfig) validate() error {
 // use with errors.Join so that validate() reports all missing fields at once.
 func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) PiConfig {
 	sessionDir := env.sessionDir()
+	ephemeral := env.bool("BARNABY_PI_EPHEMERAL")
 
 	return PiConfig{
 		BinaryPath:    env.or("BARNABY_PI_BINARY", "pi"),
@@ -205,8 +206,8 @@ func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration, s
 		IdleTimeout:   idleTimeout,
 		SystemPrompt:  loadSoul(env),
 		Skills:        skills,
-		Ephemeral:     env.bool("BARNABY_PI_EPHEMERAL"),
-		CompactOnIdle: env.bool("BARNABY_PI_COMPACT_ON_IDLE"),
+		Ephemeral:     ephemeral,
+		CompactOnIdle: ephemeral || env.bool("BARNABY_PI_COMPACT_ON_IDLE"),
 		DefaultRoomID: env.str("BARNABY_MATRIX_ROOM_ID"),
 	}
 }

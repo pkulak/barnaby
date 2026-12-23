@@ -212,9 +212,7 @@ func buildPiArgs(cfg PiConfig, fresh bool, extension string) []string {
 	args := append([]string(nil), cfg.BinaryArgs...)
 
 	args = append(args, "--mode", "rpc", "--session-dir", cfg.SessionDir, "--extension", extension)
-	if cfg.Ephemeral {
-		args = append(args, "--no-session")
-	} else if !fresh && !cfg.NoContinue {
+	if !fresh && !cfg.NoContinue {
 		args = append(args, "--continue")
 	}
 

@@ -91,7 +91,7 @@ func TestEphemeralConfig(t *testing.T) {
 	must(t, err)
 
 	if cfg.Pi.Ephemeral || cfg.VoicePi.Ephemeral {
-		t.Fatal("standalone sessions should persist by default")
+		t.Fatal("standalone sessions should keep old transcripts by default")
 	}
 
 	env["BARNABY_PI_EPHEMERAL"] = "1"
@@ -99,14 +99,27 @@ func TestEphemeralConfig(t *testing.T) {
 	must(t, err)
 
 	if !cfg.Pi.Ephemeral || !cfg.VoicePi.Ephemeral || cfg.BackgroundPi.Ephemeral || cfg.MCPPi.Ephemeral {
-		t.Fatal("only chat and voice should use ephemeral idle expiration")
+		t.Fatal("only chat and voice should use ephemeral sessions")
+	}
+}
+
+func TestEphemeralPiArgs(t *testing.T) {
+	t.Parallel()
+
+	env := baseMatrixEnv()
+	env["BARNABY_PI_EPHEMERAL"] = "1"
+	cfg, err := loadConfig(testEnv(env))
+	must(t, err)
+
+	for _, pi := range []PiConfig{cfg.Pi, cfg.VoicePi} {
+		args := strings.Join(buildPiArgs(pi, false, "extension"), " ")
+		if !pi.CompactOnIdle || !strings.Contains(args, "--continue") || strings.Contains(args, "--no-session") {
+			t.Errorf("expected a resumable session with idle compaction: %s", args)
+		}
 	}
 
-	for _, pi := range []PiConfig{cfg.Pi, cfg.VoicePi, cfg.BackgroundPi} {
-		args := strings.Join(buildPiArgs(pi, false, "extension"), " ")
-		if !strings.Contains(args, "--no-session") || strings.Contains(args, "--continue") {
-			t.Errorf("expected in-memory Pi session: %s", args)
-		}
+	if args := strings.Join(buildPiArgs(cfg.BackgroundPi, false, "extension"), " "); !strings.Contains(args, "--no-session") || strings.Contains(args, "--continue") {
+		t.Errorf("expected in-memory background session: %s", args)
 	}
 }
 

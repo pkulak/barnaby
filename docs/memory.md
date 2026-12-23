@@ -2,7 +2,7 @@
 
 Barnaby can remember past conversations. Every night, it turns sessions that have gone quiet into short markdown notes, and it gives the agent an index of those notes and instructions for searching them.
 
-Nix instances default to **ephemeral sessions**. Turn on memory to keep conversations:
+Nix instances default to **ephemeral sessions**. Turn on memory to keep past sessions and search their notes:
 
 ```nix
 services.barnaby.instances.barnaby.memory.enable = true;
@@ -10,13 +10,15 @@ services.barnaby.instances.barnaby.memory.enable = true;
 
 ## Ephemeral sessions
 
-**Turning memory off deletes existing chat and voice transcripts and the Matrix reply cache on the next startup.** It leaves previously written notes and compressed archives alone.
+Barnaby keeps one chat transcript and one voice transcript on disk. Both resume after an idle shutdown or a service restart. Neither gets archived or turned into notes.
 
-Pi keeps chat and voice sessions in memory without writing transcripts. Each session ends when its Pi process stops, including after `BARNABY_PI_IDLE_TIMEOUT` (default `30m`), a crash, or a service restart. Use `!restart` or `!voice-restart` to forget a session immediately.
+When a session goes idle (30 minutes by default), Barnaby compacts it if it has at least 32,000 tokens or Pi can't report the size. If that would be the seventh compaction, Barnaby deletes the transcript instead. The next message starts a new conversation.
 
-When chat ends, Barnaby also clears its Matrix reply cache and recent group messages. It can no longer quote messages from the previous session.
+Use `!restart` or `!voice-restart` to delete the corresponding transcript immediately. When a chat session ends, Barnaby also clears the Matrix reply cache and recent group messages. It can no longer quote messages from that session.
 
-Outside Nix, set `BARNABY_PI_EPHEMERAL=true` to opt in. Otherwise sessions persist.
+**Turning memory off deletes all but the most recently modified chat and voice transcripts on the next startup.** Existing notes and compressed archives stay in place.
+
+Outside Nix, set `BARNABY_PI_EPHEMERAL=true` to opt in.
 
 ## How memory works
 

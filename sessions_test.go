@@ -27,17 +27,13 @@ func assertDeleted(t *testing.T, path string) {
 
 func TestEphemeralStartup(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	app := newTestAppWithMatrix(t, &mockMatrix{})
-	w := app.worker
-	w.piCfg.IdleTimeout = time.Hour
+
 	cfg := &Config{
-		Pi:           w.piCfg,
+		Pi:           PiConfig{SessionDir: t.TempDir()},
 		VoicePi:      PiConfig{SessionDir: t.TempDir()},
 		BackgroundPi: PiConfig{SessionDir: t.TempDir()},
 		MCPPi:        PiConfig{SessionDir: t.TempDir()},
 	}
-	svc := services{worker: w}
 	chat := transcript(t, cfg.Pi.SessionDir)
 	voice := transcript(t, cfg.VoicePi.SessionDir)
 	background := transcript(t, cfg.BackgroundPi.SessionDir)
@@ -45,32 +41,32 @@ func TestEphemeralStartup(t *testing.T) {
 	other := filepath.Join(cfg.Pi.SessionDir, "events.jsonl")
 	must(t, os.WriteFile(other, []byte(`{"type":"other"}`), 0o600))
 
-	must(t, svc.initSessions(ctx, cfg))
+	old := filepath.Join(cfg.Pi.SessionDir, "z.jsonl")
+	must(t, os.WriteFile(old, []byte(`{"type":"session"}`), 0o600))
+
+	past := time.Now().Add(-time.Hour)
+	must(t, os.Chtimes(old, past, past))
+
+	must(t, initSessions(cfg))
 	assertDeleted(t, background)
 	assertDeleted(t, mcp)
 
-	_, err := os.Stat(chat)
+	_, err := os.Stat(old)
 	must(t, err)
-	_, err = os.Stat(voice)
-	must(t, err)
-
-	app.outbox.Put(ctx, testRoom, "id", "hello")
 
 	cfg.Pi.Ephemeral = true
-	must(t, svc.initSessions(ctx, cfg))
-	assertDeleted(t, chat)
-	assertDeleted(t, voice)
+	must(t, initSessions(cfg))
+	assertDeleted(t, old)
 
-	if got := app.outbox.Get(ctx, testRoom, "id"); got != "" {
-		t.Fatalf("kept old reply: %q", got)
+	for _, path := range []string{chat, voice, other} {
+		_, err := os.Stat(path)
+		must(t, err)
 	}
-
-	_, err = os.Stat(other)
-	must(t, err)
 }
 
 func TestEphemeralChat(t *testing.T) {
 	t.Parallel()
+
 	ctx := t.Context()
 	app := newTestAppWithMatrix(t, &mockMatrix{})
 	w := newFakePiWorker(t)
@@ -79,42 +75,35 @@ func TestEphemeralChat(t *testing.T) {
 	w.piCfg.Ephemeral = true
 	w.piCfg.CompactOnIdle = true
 	w.piCfg.IdleTimeout = time.Hour
-	w.beginChat(ctx)
-	start := w.lastUse
+	path := transcript(t, w.piCfg.SessionDir)
 	w.processItem(ctx, Inbox{Source: sourceRoomContext, Content: "hi"})
-
-	if !w.IsActive() || !w.lastUse.Equal(start) {
-		t.Fatal("room context should start Pi without extending the session")
-	}
-
 	app.outbox.Put(ctx, testRoom, "id", "hi")
 	app.recordHistory(testRoom, "alice", false, "hi")
 	w.forceIdle()
 	w.reapIfIdle(ctx)
 
-	if w.IsActive() || len(app.groupHistory) > 0 || app.outbox.Get(ctx, testRoom, "id") != "" {
-		t.Fatal("chat context survived idle expiration")
+	if w.IsActive() || len(app.groupHistory) == 0 || app.outbox.Get(ctx, testRoom, "id") != "hi" {
+		t.Fatal("idle shutdown should keep chat context")
 	}
 
-	w.processItem(ctx, Inbox{Source: sourceRoomContext, Content: "new"})
-	recording := w.pi
-	pi, err := w.ensurePi(ctx)
+	_, err := os.Stat(path)
 	must(t, err)
+	_, err = w.ensurePi(ctx)
+	must(t, err)
+	writeIdleSession(t, w, "40000", 6)
+	w.forceIdle()
+	w.reapIfIdle(ctx)
+	assertDeleted(t, path)
 
-	if !pi.IsAlive() || pi != recording {
-		t.Fatal("first turn lost the new room context")
+	if w.IsActive() || len(app.groupHistory) != 0 || app.outbox.Get(ctx, testRoom, "id") != "" {
+		t.Fatal("chat context survived rotation")
 	}
 
-	app.outbox.Put(ctx, testRoom, "id", "again")
-	pi.Kill()
-	w.beginChat(ctx)
-
-	if app.outbox.Get(ctx, testRoom, "id") != "" {
-		t.Fatal("chat cache survived Pi exit")
-	}
+	path = transcript(t, w.piCfg.SessionDir)
 
 	app.outbox.Put(ctx, testRoom, "id", "again")
 	w.Restart(ctx)
+	assertDeleted(t, path)
 
 	if app.outbox.Get(ctx, testRoom, "id") != "" {
 		t.Fatal("chat cache survived restart")
@@ -123,6 +112,7 @@ func TestEphemeralChat(t *testing.T) {
 
 func TestEphemeralVoiceDoesNotClearChat(t *testing.T) {
 	t.Parallel()
+
 	ctx := t.Context()
 	app := newTestAppWithMatrix(t, &mockMatrix{})
 	app.outbox.Put(ctx, testRoom, "id", "hello")
@@ -130,14 +120,14 @@ func TestEphemeralVoiceDoesNotClearChat(t *testing.T) {
 	w := newFakePiWorker(t)
 	w.voice = true
 	w.piCfg.Ephemeral = true
-	w.piCfg.IdleTimeout = time.Hour
 	w.inbox = app.inbox
 	_, err := w.ensurePi(ctx)
 	must(t, err)
-	w.forceIdle()
-	w.reapIfIdle(ctx)
+	path := transcript(t, w.piCfg.SessionDir)
+	w.Restart(ctx)
+	assertDeleted(t, path)
 
 	if w.IsActive() || app.outbox.Get(ctx, testRoom, "id") != "hello" {
-		t.Fatal("voice expiration should stop only voice")
+		t.Fatal("voice restart should stop only voice")
 	}
 }

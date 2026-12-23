@@ -586,7 +586,7 @@ func (w *Worker) runMCPTurn(ctx context.Context, key mcpSessionKey, prompt strin
 
 func (w *Worker) handleMCPError(ctx context.Context, callID string, pi *PiProcess, err error) {
 	if isContextCancellation(ctx, err) {
-		w.stopPi(ctx)
+		w.stopPi()
 
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			w.mcpService.fail(callID, errMCPTimeout)
@@ -599,7 +599,7 @@ func (w *Worker) handleMCPError(ctx context.Context, callID string, pi *PiProces
 
 	var providerErr *providerError
 	if !errors.As(err, &providerErr) && pi != nil {
-		w.stopPi(ctx)
+		w.stopPi()
 	}
 
 	slog.Error("MCP worker: request failed", "call_id", callID, "error", err)

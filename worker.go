@@ -158,7 +158,7 @@ func (w *Worker) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			w.stopPi(ctx)
+			w.stopPi()
 			slog.Info("worker: stopped")
 
 			return
@@ -336,7 +336,7 @@ const compactIdleLimit = 7
 // opportunistic: a failure still reaps, and the idle condition is re-checked
 // after compaction so a message that arrives mid-summary keeps the process up.
 func (w *Worker) reapIfIdle(ctx context.Context) {
-	if w.reapSessions(ctx) || !w.isIdle() {
+	if w.reapSessions() || !w.isIdle() {
 		return
 	}
 
@@ -359,6 +359,12 @@ func (w *Worker) reapIfIdle(ctx context.Context) {
 		return
 	}
 
+	if reset && w.piCfg.Ephemeral {
+		w.Restart(ctx)
+
+		return
+	}
+
 	if reset {
 		w.mu.Lock()
 		w.freshStart = true
@@ -366,7 +372,7 @@ func (w *Worker) reapIfIdle(ctx context.Context) {
 	}
 
 	slog.Info("worker: reaping idle pi process", "fresh_session", reset)
-	w.stopPi(ctx)
+	w.stopPi()
 }
 
 func (w *Worker) isIdle() bool {
@@ -502,7 +508,6 @@ func (w *Worker) processItem(ctx context.Context, item Inbox) bool {
 	defer cancel()
 
 	w.mu.Lock()
-	w.beginSession(ctx)
 	w.currentCancel = cancel
 	w.currentItemID = item.MessageID
 	w.mu.Unlock()
@@ -548,7 +553,7 @@ func (w *Worker) processItem(ctx context.Context, item Inbox) bool {
 	}
 
 	if itemCtx.Err() != nil {
-		w.stopPi(ctx)
+		w.stopPi()
 	}
 
 	return stopDraining
@@ -658,13 +663,13 @@ func (w *Worker) processRoomContext(ctx context.Context, item Inbox) {
 		if errors.Is(err, errRoomContextNotHandled) {
 			// Retrying would only start another model turn.
 			slog.Error("worker: dropped room message", "conversation", item.ConversationID, "error", err)
-			w.stopPi(ctx)
+			w.stopPi()
 
 			return
 		}
 
 		slog.Warn("worker: recording room message failed", "error", err)
-		w.stopPi(ctx)
+		w.stopPi()
 	}
 
 	slog.Error("worker: dropped room message", "conversation", item.ConversationID)
@@ -691,7 +696,7 @@ func (w *Worker) resetTriggerSession(ctx context.Context) {
 		}
 
 		slog.Warn("worker: failed to reset trigger session, restarting pi", "error", err)
-		w.stopPi(ctx)
+		w.stopPi()
 	}
 }
 
@@ -776,7 +781,7 @@ func (w *Worker) processVoicePrompt(ctx context.Context, item Inbox) {
 
 func (w *Worker) handleVoicePiError(ctx context.Context, requestID string, pi *PiProcess, err error) {
 	if isContextCancellation(ctx, err) {
-		w.stopPi(ctx)
+		w.stopPi()
 		w.voiceService.completeError(requestID, voiceCancellationError(ctx))
 
 		return
@@ -784,7 +789,7 @@ func (w *Worker) handleVoicePiError(ctx context.Context, requestID string, pi *P
 
 	var providerErr *providerError
 	if !errors.As(err, &providerErr) && pi != nil {
-		w.stopPi(ctx)
+		w.stopPi()
 	}
 
 	slog.Error("voice worker: pi prompt failed", "request_id", requestID, "error", err)
@@ -1029,7 +1034,7 @@ func (w *Worker) handlePiError(ctx context.Context, item Inbox, convID, label st
 	slog.Error("worker: "+label, "source", item.Source, "error", err)
 
 	if killPi {
-		w.stopPi(ctx)
+		w.stopPi()
 	}
 
 	if item.Source == sourceUser {
@@ -1088,7 +1093,7 @@ func (w *Worker) sendWithRetry(
 	}
 
 	slog.Info("worker: pi exited, starting fresh process")
-	w.stopPi(ctx)
+	w.stopPi()
 
 	pi, err = w.ensurePi(ctx)
 	if err != nil {
@@ -1166,15 +1171,8 @@ func (w *Worker) livePi(turn bool) *PiProcess {
 	return w.pi
 }
 
-func (w *Worker) stopPi(ctx context.Context) {
+func (w *Worker) stopPi() {
 	w.mu.Lock()
-	if w.piCfg.Ephemeral {
-		w.forget(ctx)
-		w.mu.Unlock()
-
-		return
-	}
-
 	pi := w.pi
 	w.pi = nil
 	w.mu.Unlock()

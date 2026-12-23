@@ -29,8 +29,8 @@ Send these as plain text messages in any conversation with the bot:
 | `BARNABY_PI_MODEL` | `claude-opus-4-6` | Model name |
 | `BARNABY_PI_WORKING_DIR` | `/var/lib/barnaby` | Working directory for pi |
 | `BARNABY_PI_IDLE_TIMEOUT` | `30m` | Kill pi after this duration of inactivity |
-| `BARNABY_PI_EPHEMERAL` | `false` standalone, `true` in Nix without memory | Keep chat and voice sessions in memory only. They end when Pi stops, without idle compaction. See [Memory](memory.md). |
-| `BARNABY_PI_COMPACT_ON_IDLE` | `false` | Compact an idle session before the reaper kills its pi process when it has at least 32k context tokens or an unknown token count. The reap that would make a session's 7th compaction starts a fresh session instead. Background work ignores this. |
+| `BARNABY_PI_EPHEMERAL` | `false` standalone, `true` in Nix without memory | Keep only the current chat and voice transcripts on disk. Enables idle compaction. See [Memory](memory.md). |
+| `BARNABY_PI_COMPACT_ON_IDLE` | `true` in ephemeral mode, otherwise `false` | Compact an idle session before the reaper kills its pi process when it has at least 32k context tokens or an unknown token count. The reap that would make a session's 7th compaction starts a fresh session instead. Background work ignores this. |
 | `BARNABY_SOUL_FILE` | built-in `SOUL.md` | Path to a file containing the system prompt |
 | `BARNABY_PI_SKILLS_DIR` | _(empty)_ | Directory containing skill subdirectories |
 
@@ -116,10 +116,10 @@ in a later mention.
 Recording a message starts the chat Pi process if it isn't running, but
 doesn't reset the idle timeout, which counts from the last turn. A process
 started only to record messages is stopped without idle compaction. In
-ephemeral mode, the first message after expiration or `!restart` starts a
+ephemeral mode, the first message after rotation or `!restart` starts a
 new session, even if it doesn't call the model.
 
-With persistent sessions, after `!restart` or an idle reset, messages keep
+With ephemeral mode off, after `!restart` or an idle reset, messages keep
 going to the old session until the next turn starts the fresh one, because
 Pi doesn't save a session to disk before its first turn. The old session
 file keeps them, but the fresh session doesn't see them.
