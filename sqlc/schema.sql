@@ -5,6 +5,13 @@ CREATE TABLE IF NOT EXISTS sent_messages (
     PRIMARY KEY (conversation_id, message_id)
 );
 
+CREATE TABLE IF NOT EXISTS attachments (
+    ref      TEXT PRIMARY KEY NOT NULL,
+    room_id  TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    UNIQUE (room_id, event_id)
+);
+
 CREATE TABLE IF NOT EXISTS room_history (
     id              INTEGER PRIMARY KEY,
     conversation_id TEXT NOT NULL,

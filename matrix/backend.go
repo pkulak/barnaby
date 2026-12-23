@@ -74,13 +74,16 @@ To mention a user whose Matrix ID you know, write
 [name](https://matrix.to/#/@user:server) with their own name and ID. Never
 guess Matrix IDs.
 
-Files users send are downloaded and appear as
-"[User sent a file (<caption>): <path>]"; open them with the read tool.
-Downloads expire after 24 hours. If a file has expired, ask the user to resend it.`
+Attachments appear as [attachment id=a7k3mf name=...]. Only when you need
+the contents, call download_attachment with the six-character attachment ID,
+not the message ID from the frontmatter. Open the returned path
+with read or other tools. Paths are temporary; download again if missing.
+If the attachment is no longer available, ask the user to resend it.`
 )
 
 // Config holds Matrix-specific configuration.
 type Config struct {
+	Attachments    AttachmentStore
 	Homeserver     string
 	UserID         string
 	AccessToken    string
@@ -88,7 +91,7 @@ type Config struct {
 	AllowedUsers   map[string]struct{}
 	PickleKey      string
 	CryptoDBPath   string
-	SessionBaseDir string // base dir for per-conversation session subdirs
+	SessionBaseDir string // shared state directory for the Pi extension
 	MultiRoom      bool   // are we expecting to be in multiple/group chats?
 }
 
@@ -210,7 +213,11 @@ func (b *Backend) Run(ctx context.Context) error {
 		return true
 	})
 
-	go cleanAttachments(ctx, b.cfg.SessionBaseDir)
+	stopDownloads, err := b.startDownloads(ctx)
+	if err != nil {
+		return err
+	}
+	defer stopDownloads()
 
 	slog.Info("starting matrix sync", "user_id", b.userID)
 
@@ -816,6 +823,10 @@ func (b *Backend) updateRoomName(evt *event.Event) {
 }
 
 func (b *Backend) handleMessage(ctx context.Context, evt *event.Event) {
+	if !b.initialSynced.Load() {
+		return
+	}
+
 	msg := b.filterMessage(evt)
 	if msg == nil {
 		return
@@ -828,13 +839,6 @@ func (b *Backend) handleMessage(ctx context.Context, evt *event.Event) {
 	roomID := string(evt.RoomID)
 	b.trackRoom(roomID)
 
-	// Edits carry a "* "-prefixed fallback body; use the replacement
-	// content and tell the agent it's a correction, not a new message.
-	edited := msg.RelatesTo.GetReplaceID() != "" && msg.NewContent != nil
-	if edited {
-		msg = msg.NewContent
-	}
-
 	text := msg.Body
 
 	slog.Info("received message", "room", roomID, "sender", evt.Sender, "type", msg.MsgType, "len", len(text))
@@ -846,13 +850,10 @@ func (b *Backend) handleMessage(ctx context.Context, evt *event.Event) {
 	}
 
 	if msg.MsgType != event.MsgText {
-		text = b.handleAttachment(ctx, msg, roomID)
-		if text == "" {
-			return
-		}
+		text = b.attachmentText(ctx, evt, msg)
 	}
 
-	if edited {
+	if msg == evt.Content.AsMessage().NewContent {
 		text = "[user edited an earlier message; updated version:]\n" + text
 	}
 
@@ -883,10 +884,6 @@ func (b *Backend) handleMessage(ctx context.Context, evt *event.Event) {
 // filterMessage checks whether the event should be processed and returns
 // the message content, or nil if the event should be dropped.
 func (b *Backend) filterMessage(evt *event.Event) *event.MessageEventContent {
-	if !b.initialSynced.Load() {
-		return nil
-	}
-
 	if evt.Sender == b.userID {
 		return nil
 	}
@@ -896,14 +893,17 @@ func (b *Backend) filterMessage(evt *event.Event) *event.MessageEventContent {
 	}
 
 	if b.isPreJoinHistory(evt) {
+		// #nosec G706 -- slog quotes and escapes untrusted attributes.
 		slog.Debug("dropping pre-join room history", "room", evt.RoomID, "event_id", evt.ID, "event_ts", evt.Timestamp)
 
 		return nil
 	}
 
 	msg := evt.Content.AsMessage()
-	if msg == nil {
-		return nil
+	// Edits carry a "* "-prefixed fallback body. Use the replacement for
+	// both incoming markers and later downloads.
+	if msg.RelatesTo.GetReplaceID() != "" && msg.NewContent != nil {
+		msg = msg.NewContent
 	}
 
 	switch msg.MsgType {
@@ -926,23 +926,26 @@ func (b *Backend) trackRoom(roomID string) {
 	b.roomMu.Unlock()
 }
 
-// handleAttachment downloads and formats an attachment message.
-// Returns the formatted text, or empty string on failure (error already reported).
-func (b *Backend) handleAttachment(ctx context.Context, msg *event.MessageEventContent, roomID string) string {
-	filePath, err := b.downloadAttachment(ctx, msg, roomID)
+func (b *Backend) attachmentText(ctx context.Context, evt *event.Event, msg *event.MessageEventContent) string {
+	ref, err := b.cfg.Attachments.SaveAttachment(ctx, evt.RoomID, evt.ID)
 	if err != nil {
-		slog.Error("failed to download attachment", "room", roomID, "error", err)
-		b.SendMessage(ctx, roomID, fmt.Sprintf("Failed to download attachment: %v", err), "")
+		slog.Error("saving attachment reference", "room", evt.RoomID, "event", evt.ID, "error", err)
 
-		return ""
+		return strings.TrimSpace("[attachment unavailable] " + msg.GetCaption())
 	}
 
-	caption := msg.Body
-	if caption == msg.FileName {
-		caption = ""
+	info := msg.GetInfo()
+	marker := fmt.Sprintf("[attachment id=%s name=%q", ref, msg.GetFileName())
+
+	if info.MimeType != "" {
+		marker += fmt.Sprintf(" type=%q", info.MimeType)
 	}
 
-	return attachmentText(caption, filePath)
+	if info.Size > 0 {
+		marker += fmt.Sprintf(" bytes=%d", info.Size)
+	}
+
+	return strings.TrimSpace(marker + "] " + msg.GetCaption())
 }
 
 func (b *Backend) handleVerify(ctx context.Context, roomID id.RoomID) {
@@ -958,7 +961,7 @@ func (b *Backend) handleVerify(ctx context.Context, roomID id.RoomID) {
 	}
 }
 
-func (b *Backend) downloadAttachment(ctx context.Context, msg *event.MessageEventContent, roomID string) (string, error) {
+func (b *Backend) downloadAttachment(ctx context.Context, msg *event.MessageEventContent, dir string) (string, error) {
 	urlStr, encrypted := attachmentURL(msg)
 	if urlStr == "" {
 		return "", errors.New("message has no media URL")
@@ -969,7 +972,7 @@ func (b *Backend) downloadAttachment(ctx context.Context, msg *event.MessageEven
 		return "", fmt.Errorf("parsing mxc URL: %w", err)
 	}
 
-	destPath, err := attachmentDestPath(b.cfg.SessionBaseDir, msg)
+	destPath, err := attachmentDestPath(dir, msg)
 	if err != nil {
 		return "", err
 	}
@@ -986,7 +989,7 @@ func (b *Backend) downloadAttachment(ctx context.Context, msg *event.MessageEven
 		return "", err
 	}
 
-	slog.Info("downloaded attachment", "room", roomID, "path", destPath, "encrypted", encrypted)
+	slog.Info("downloaded attachment", "path", destPath, "encrypted", encrypted)
 
 	return destPath, nil
 }
@@ -1000,14 +1003,15 @@ func attachmentURL(msg *event.MessageEventContent) (id.ContentURIString, bool) {
 	return msg.URL, false
 }
 
-const attachmentDir = "attachments"
-
-func cleanAttachments(ctx context.Context, sessionDir string) {
+func cleanAttachments(ctx context.Context, dir, legacyDir string) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 
 	for {
-		removeExpiredAttachments(filepath.Join(sessionDir, attachmentDir), time.Now().Add(-24*time.Hour))
+		cutoff := time.Now().Add(-24 * time.Hour)
+		removeExpiredAttachments(dir, cutoff)
+		// Let downloads from before the switch to temporary storage age out.
+		removeExpiredAttachments(legacyDir, cutoff)
 
 		select {
 		case <-ctx.Done():
@@ -1058,23 +1062,8 @@ func removeExpiredAttachments(dir string, cutoff time.Time) {
 // attachmentDestPath creates a unique file path for a downloaded attachment.
 // It uses os.CreateTemp to avoid collisions when multiple attachments share
 // the same filename.
-func attachmentDestPath(sessionBaseDir string, msg *event.MessageEventContent) (string, error) {
-	downloadDir := filepath.Join(sessionBaseDir, attachmentDir)
-	if err := os.MkdirAll(downloadDir, 0o755); err != nil {
-		return "", fmt.Errorf("creating attachments dir: %w", err)
-	}
-
-	filename := msg.FileName
-	if filename == "" {
-		filename = msg.Body
-	}
-
-	if filename == "" {
-		filename = "image.png"
-	}
-
-	filename = filepath.Base(filename)
-
+func attachmentDestPath(downloadDir string, msg *event.MessageEventContent) (string, error) {
+	filename := filepath.Base(cmp.Or(msg.GetFileName(), "attachment"))
 	ext := filepath.Ext(filename)
 	base := strings.TrimSuffix(filename, ext)
 	pattern := base + "_*" + ext
@@ -1124,26 +1113,6 @@ func (b *Backend) downloadEncrypted(ctx context.Context, mxcURL id.ContentURI, m
 	}
 
 	return nil
-}
-
-// attachmentText returns the canonical marker passed to the agent for an attachment.
-func attachmentText(caption, path string) string {
-	caption = sanitizeLine(caption)
-	path = sanitizeLine(path)
-
-	if caption == "" {
-		caption = "no caption"
-	}
-
-	if path == "" {
-		return fmt.Sprintf("[User sent a file (%s)]", caption)
-	}
-
-	return fmt.Sprintf("[User sent a file (%s): %s]", caption, path)
-}
-
-func sanitizeLine(s string) string {
-	return strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(s))
 }
 
 func isAllowed(allowlist map[string]struct{}, senderID string) bool {

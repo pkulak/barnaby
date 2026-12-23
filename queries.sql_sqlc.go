@@ -328,6 +328,17 @@ func (q *Queries) EnqueueInbox(ctx context.Context, arg EnqueueInboxParams) erro
 	return err
 }
 
+const getAttachment = `-- name: GetAttachment :one
+SELECT ref, room_id, event_id FROM attachments WHERE ref = ?
+`
+
+func (q *Queries) GetAttachment(ctx context.Context, ref string) (Attachments, error) {
+	row := q.db.QueryRowContext(ctx, getAttachment, ref)
+	var i Attachments
+	err := row.Scan(&i.Ref, &i.RoomID, &i.EventID)
+	return i, err
+}
+
 const getOutbox = `-- name: GetOutbox :one
 SELECT text FROM sent_messages
 WHERE conversation_id = ? AND message_id = ?
@@ -467,6 +478,26 @@ func (q *Queries) RecordRoomMessage(ctx context.Context, arg RecordRoomMessagePa
 		arg.SentAt,
 	)
 	return err
+}
+
+const registerAttachment = `-- name: RegisterAttachment :one
+INSERT OR IGNORE INTO attachments (ref, room_id, event_id)
+VALUES (?, ?, ?)
+ON CONFLICT (room_id, event_id) DO UPDATE SET event_id = excluded.event_id
+RETURNING ref
+`
+
+type RegisterAttachmentParams struct {
+	Ref     string
+	RoomID  string
+	EventID string
+}
+
+func (q *Queries) RegisterAttachment(ctx context.Context, arg RegisterAttachmentParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, registerAttachment, arg.Ref, arg.RoomID, arg.EventID)
+	var ref string
+	err := row.Scan(&ref)
+	return ref, err
 }
 
 const resetClaimedTriggers = `-- name: ResetClaimedTriggers :execrows

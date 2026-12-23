@@ -25,6 +25,15 @@ WHERE rowid IN (
     LIMIT ?
 );
 
+-- name: RegisterAttachment :one
+INSERT OR IGNORE INTO attachments (ref, room_id, event_id)
+VALUES (?, ?, ?)
+ON CONFLICT (room_id, event_id) DO UPDATE SET event_id = excluded.event_id
+RETURNING ref;
+
+-- name: GetAttachment :one
+SELECT * FROM attachments WHERE ref = ?;
+
 -- name: RecordRoomMessage :exec
 INSERT INTO room_history (conversation_id, message_id, sender, is_bot, text, sent_at)
 VALUES (?, ?, ?, ?, ?, ?);

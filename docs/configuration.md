@@ -67,10 +67,15 @@ LibreChat example.
 
 ## File handling
 
-**Receiving files** — Users can send images, audio, video, and documents to the
-bot. Attachments are downloaded to the session directory under `attachments/`
-and the file path is passed to pi so it can read or process the file with its
-tools.
+**Receiving files** — Barnaby sees the filename and caption when you send an
+image, audio clip, video or document. It downloads the file only when it
+calls `download_attachment` with the six-character ID from the attachment
+marker. The ID survives session rotation and restarts. The limit is 50 MiB
+per file.
+
+Downloads are temporary. Barnaby removes them on shutdown and checks hourly
+for files older than 24 hours. It can download the file again as long as the
+message and media are still accessible on Matrix.
 
 **Sending files back** — Pi can send files to the user by including
 `<sendfile>/absolute/path</sendfile>` tags in its response. The bot strips the
@@ -109,9 +114,8 @@ background session. `!restart`, `!stop`, and `!compact` affect chat; use
 The sessions are separate, but the chat session still sees all room activity.
 Unaddressed group messages and background-worker replies are recorded in the
 chat session as they arrive, through a built-in Pi extension command that
-doesn't call the model. The agent reads them on its next turn. Downloaded
-attachments include their local path, so you can post a photo and ask about it
-in a later mention.
+doesn't call the model. The agent reads them on its next turn. You can post a photo
+and ask about it in a later mention without downloading it in advance.
 
 Recording a message starts the chat Pi process if it isn't running, but
 doesn't reset the idle timeout, which counts from the last turn. A process

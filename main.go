@@ -229,7 +229,7 @@ func wireServices(
 
 	var app *App
 
-	b, err := createMatrixBackend(cfg,
+	b, err := createMatrixBackend(cfg, inbox.queries,
 		func(ctx context.Context, msg matrix.Message) { app.HandleMessage(ctx, msg) },
 		func(_ string) { svc.worker.Restart(ctx) },
 	)
@@ -350,8 +350,11 @@ func setupShutdown(b *matrix.Backend, cancel context.CancelFunc) {
 	}()
 }
 
-func createMatrixBackend(cfg *Config, handler matrix.MessageHandler, onRoomCleanup func(string)) (*matrix.Backend, error) {
+func createMatrixBackend(
+	cfg *Config, attachments matrix.AttachmentStore, handler matrix.MessageHandler, onRoomCleanup func(string),
+) (*matrix.Backend, error) {
 	matrixCfg := matrix.Config{
+		Attachments:    attachments,
 		Homeserver:     cfg.Matrix.Homeserver,
 		UserID:         cfg.Matrix.UserID,
 		AccessToken:    cfg.Matrix.AccessToken,

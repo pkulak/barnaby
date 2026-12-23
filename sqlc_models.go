@@ -8,6 +8,12 @@ import (
 	"database/sql"
 )
 
+type Attachments struct {
+	Ref     string
+	RoomID  string
+	EventID string
+}
+
 type ChatRotation struct {
 	Pending int64
 }
