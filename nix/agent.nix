@@ -129,6 +129,9 @@ in
         All enabled extensions are written into a generated settings.json
         that pi reads from PI_CODING_AGENT_DIR.
 
+        `strip-pi-prompt` removes Pi’s coding assistant introduction, tool
+        summary and developer documentation by default.
+
         Bundled extension: `reminders` (remind_at/list/cancel tools backed
         by barnaby.db).
       '';
@@ -338,6 +341,8 @@ in
   };
 
   config = {
+    extensions.strip-pi-prompt = lib.mkDefault ../extensions/strip-pi-prompt.ts;
+
     assertions = [
       {
         assertion = config.environment.BARNABY_MATRIX_HOMESERVER != "";
