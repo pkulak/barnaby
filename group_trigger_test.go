@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -14,16 +15,27 @@ import (
 
 const familyRoom = "!family:kulak.us"
 
-// writeTriggerScript writes an executable shell script with the given body.
-func writeTriggerScript(t *testing.T, body string) string {
+// writeTestScript writes an executable shell script via a child process so the
+// test process never holds a writable fd to it — avoiding Linux ETXTBSY when
+// another parallel test forks while the file is being written.
+func writeTestScript(t *testing.T, name, body string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "trigger.sh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil { //nolint:gosec // test script must be executable
-		t.Fatal(err)
+	path := filepath.Join(t.TempDir(), name)
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", `cat > "$1" && chmod 755 "$1"`, "_", path)
+	cmd.Stdin = strings.NewReader("#!/bin/sh\n" + body + "\n")
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("write test script %s: %v (%s)", name, err, out)
 	}
 
 	return path
+}
+
+func writeTriggerScript(t *testing.T, body string) string {
+	t.Helper()
+
+	return writeTestScript(t, "trigger.sh", body)
 }
 
 func groupMessage(sender, text string) matrix.Message {

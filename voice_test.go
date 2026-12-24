@@ -378,10 +378,7 @@ func TestBuildVoicePrompt(t *testing.T) {
 func newTestVoiceServiceWithShortcut(t *testing.T, scriptBody string) (*VoiceService, *InboxStore) {
 	t.Helper()
 
-	script := filepath.Join(t.TempDir(), "shortcut.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+scriptBody), 0o755); err != nil { //nolint:gosec // test script must be executable
-		t.Fatal(err)
-	}
+	script := writeTestScript(t, "shortcut.sh", scriptBody)
 
 	db := newTestDBAt(t.Context(), t, t.TempDir()+"/voice.db")
 	inbox := newTestInboxWithDB(t.Context(), t, db)
