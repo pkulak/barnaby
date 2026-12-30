@@ -168,14 +168,13 @@ in
         Contents of pi's models.json. Use this to add custom
         providers or override properties of built-in models via
         `modelOverrides` — most commonly `contextWindow` when the
-        configured API tier is narrower than pi's published value
-        (e.g. Anthropic's long-context requires separate usage
-        credits). Without the override pi's auto-compaction never
-        triggers and every turn bounces off a 429.
+        configured API tier is narrower than pi's published value.
+        Without the override pi's auto-compaction never triggers
+        and every turn bounces off a 429.
       '';
       example = lib.literalExpression ''
         {
-          providers.anthropic.modelOverrides."claude-sonnet-4-6".contextWindow = 200000;
+          providers.openrouter.modelOverrides."deepseek/deepseek-flash-latest".contextWindow = 128000;
         }
       '';
     };
@@ -203,7 +202,7 @@ in
           The pi model that writes the notes, as `provider/id` with an
           optional `:thinking` suffix. Null uses the chat model.
         '';
-        example = "openrouter/anthropic/claude-sonnet-4.5:medium";
+        example = "openrouter/deepseek/deepseek-flash-latest:medium";
       };
     };
 
@@ -227,13 +226,13 @@ in
 
           BARNABY_PI_PROVIDER = lib.mkOption {
             type = lib.types.str;
-            default = "anthropic";
-            description = "LLM provider for pi (anthropic, openai, google, etc.).";
+            default = "openrouter";
+            description = "LLM provider for pi (openrouter, openai, google, etc.).";
           };
 
           BARNABY_PI_MODEL = lib.mkOption {
             type = lib.types.str;
-            default = "claude-opus-4-6";
+            default = "deepseek/deepseek-flash-latest";
             description = "Model ID for the chat pi session.";
           };
 

@@ -50,8 +50,8 @@ curl -s -X POST https://matrix.org/_matrix/client/v3/login \
 
     environment = {
       BARNABY_MATRIX_HOMESERVER = "https://matrix.org";
-      BARNABY_PI_PROVIDER = "anthropic";
-      BARNABY_PI_MODEL = "claude-sonnet-4-6";
+      BARNABY_PI_PROVIDER = "openrouter";
+      BARNABY_PI_MODEL = "deepseek/deepseek-flash-latest";
 
       # Restrict access to specific Matrix users (optional; empty allows all)
       BARNABY_ALLOWED_USERS = "@alice:matrix.org,@bob:matrix.org";
@@ -77,7 +77,7 @@ file (e.g. `/run/secrets/barnaby-env`) containing:
 ```text
 BARNABY_MATRIX_ACCESS_TOKEN=syt_...
 BARNABY_MATRIX_USER_ID=@mybot:matrix.org
-ANTHROPIC_API_KEY=sk-...
+OPENROUTER_API_KEY=sk-or-...
 ```
 
 Reference it in your instance config:
@@ -87,16 +87,6 @@ services.barnaby.instances.barnaby.environmentFiles = [
   /run/secrets/barnaby-env
 ];
 ```
-
-If you have a Claude Pro/Max subscription and prefer OAuth over an API key,
-omit `ANTHROPIC_API_KEY` and log in after deploying:
-
-```bash
-sudo barnaby-pi auth login
-```
-
-Open the URL pi prints in any browser, log in, and paste the redirect URL back
-into the terminal.
 
 ## 5. Deploy and verify
 

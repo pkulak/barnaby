@@ -81,7 +81,7 @@ standalone pi sessions. Pass each store as `--source NAME:KIND:SESSIONS:NOTES`
 memory/session-compact.py \
   --source laptop:coding:~/.pi/agent/sessions:~/notes/sessions/laptop \
   --prompt coding=~/notes/coding-prompt.md \
-  --model anthropic/claude-sonnet-4-5:medium \
+  --model openrouter/deepseek/deepseek-flash-latest:medium \
   run --limit 5
 ```
 

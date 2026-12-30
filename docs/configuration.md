@@ -28,8 +28,8 @@ Send these as plain text messages in any Matrix room or DM with the bot:
 | `BARNABY_PI_BINARY` | `pi` | Path to the pi binary |
 | `BARNABY_PI_SESSION_DIR` | `/var/lib/barnaby/sessions` | Session data directory |
 | `BARNABY_PI_WORKING_DIR` | `/var/lib/barnaby` | Working directory for pi |
-| `BARNABY_PI_PROVIDER` | `anthropic` | LLM provider |
-| `BARNABY_PI_MODEL` | `claude-opus-4-6` | Model name |
+| `BARNABY_PI_PROVIDER` | `openrouter` | LLM provider |
+| `BARNABY_PI_MODEL` | `deepseek/deepseek-flash-latest` | Model name |
 | `BARNABY_PI_IDLE_TIMEOUT` | `30m` | Stop pi after this duration of inactivity |
 | `BARNABY_PI_EPHEMERAL` | `false` standalone, `true` in Nix without memory | Keep only the current chat and voice transcripts on disk; enables idle compaction (see [Memory](memory.md)) |
 | `BARNABY_PI_COMPACT_ON_IDLE` | `true` in ephemeral mode, otherwise `false` | Compact idle chat and voice sessions before stopping pi |
@@ -183,22 +183,11 @@ update. See [`examples/progress.py`](../examples/progress.py) for an example.
 
 ## Secrets and authentication
 
-**API key** — Put `ANTHROPIC_API_KEY` (or your provider's equivalent) and Matrix
-secrets in an environment file and pass it through `environmentFiles`. API keys
-don't expire and are the simplest option.
+Put `OPENROUTER_API_KEY` (or your provider's equivalent) and Matrix secrets in
+an environment file and pass it through `environmentFiles`:
 
 ```nix
 services.barnaby.instances.barnaby.environmentFiles = [
   /run/secrets/barnaby-env
 ];
 ```
-
-**OAuth (Claude Pro/Max)** — To use an Anthropic subscription instead of an API
-key, run the host wrapper installed by the NixOS module:
-
-```bash
-sudo barnaby-pi auth login
-```
-
-Open the printed URL in any browser, log in, and paste the redirect URL back
-into the terminal. The refresh token persists across restarts.

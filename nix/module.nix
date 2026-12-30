@@ -26,7 +26,7 @@ let
           Must define at minimum (across all files):
           - BARNABY_MATRIX_ACCESS_TOKEN
           - BARNABY_MATRIX_USER_ID
-          - ANTHROPIC_API_KEY (or the appropriate key for your provider)
+          - OPENROUTER_API_KEY (or the appropriate key for your provider)
         '';
       };
 
