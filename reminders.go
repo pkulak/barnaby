@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -10,6 +11,25 @@ import (
 
 	"github.com/robfig/cron/v3"
 )
+
+func migrateReminderState(ctx context.Context, db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM pragma_table_info('recurring_reminders') WHERE name = 'state')`,
+	).Scan(&exists); err != nil {
+		return fmt.Errorf("checking recurring_reminders columns: %w", err)
+	}
+
+	if exists {
+		return nil
+	}
+
+	if _, err := db.ExecContext(ctx, "ALTER TABLE recurring_reminders ADD COLUMN state TEXT"); err != nil {
+		return fmt.Errorf("adding recurring_reminders.state: %w", err)
+	}
+
+	return nil
+}
 
 // reminderTick is how often we poll the reminder tables for due items.
 const (
@@ -79,16 +99,7 @@ func dispatchRecurringReminders(ctx context.Context, w *Worker, now time.Time) {
 			continue
 		}
 
-		content := fmt.Sprintf(
-			"Recurring reminder:\nSeries ID: %d\nCron: %s\nTimezone: %s\nScheduled for: %s\nDispatched at: %s\nTo cancel future occurrences, use remind_cancel with id %d and recurring true.\n\nReminder:\n%s",
-			reminder.ID,
-			reminder.Cron,
-			reminder.Timezone,
-			scheduledAt.Format(time.RFC3339),
-			now.UTC().Format(time.RFC3339),
-			reminder.ID,
-			reminder.Prompt,
-		)
+		content := recurringPrompt(reminder, scheduledAt, now)
 
 		if err := w.inbox.Enqueue(ctx, PriorityTrigger, sourceTrigger, content, "", ""); err != nil {
 			slog.Error("recurring reminder: failed to enqueue, skipping", "id", reminder.ID, "error", err)
@@ -99,6 +110,25 @@ func dispatchRecurringReminders(ctx context.Context, w *Worker, now time.Time) {
 		slog.Info("recurring reminder: firing", "id", reminder.ID, "scheduled_at", scheduledAt)
 		w.Notify()
 	}
+}
+
+func recurringPrompt(reminder RecurringReminders, scheduledAt, now time.Time) string {
+	var state string
+	if reminder.State.Valid {
+		state = "State: " + reminder.State.String + "\n"
+	}
+
+	return fmt.Sprintf(
+		"Recurring reminder:\nSeries ID: %d\nCron: %s\nTimezone: %s\nScheduled for: %s\nDispatched at: %s\n%sTo cancel future occurrences, use remind_cancel with id %d and recurring true.\n\nReminder:\n%s",
+		reminder.ID,
+		reminder.Cron,
+		reminder.Timezone,
+		scheduledAt.Format(time.RFC3339),
+		now.UTC().Format(time.RFC3339),
+		state,
+		reminder.ID,
+		reminder.Prompt,
+	)
 }
 
 type recurringOccurrence struct {

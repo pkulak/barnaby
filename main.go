@@ -205,6 +205,12 @@ func openDB(ctx context.Context, sessionDir string) (*sql.DB, error) {
 		return nil, fmt.Errorf("migrating schema: %w", err)
 	}
 
+	if err := migrateReminderState(ctx, db); err != nil {
+		db.Close()
+
+		return nil, fmt.Errorf("migrating reminder state: %w", err)
+	}
+
 	if err := migrateRoomContext(ctx, db); err != nil {
 		db.Close()
 

@@ -398,7 +398,7 @@ func (q *Queries) ListOutboxIDs(ctx context.Context, conversationID string) ([]s
 }
 
 const listRecurringReminders = `-- name: ListRecurringReminders :many
-SELECT id, cron, timezone, end_at, prompt
+SELECT id, cron, timezone, end_at, prompt, state
 FROM recurring_reminders
 ORDER BY id
 `
@@ -418,6 +418,7 @@ func (q *Queries) ListRecurringReminders(ctx context.Context) ([]RecurringRemind
 			&i.Timezone,
 			&i.EndAt,
 			&i.Prompt,
+			&i.State,
 		); err != nil {
 			return nil, err
 		}

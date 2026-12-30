@@ -66,6 +66,27 @@ func TestDispatchDueReminders(t *testing.T) {
 	}
 }
 
+func TestMigrateReminderState(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	db := newTestDB(ctx, t)
+	_, err := db.ExecContext(ctx, `
+		ALTER TABLE recurring_reminders DROP COLUMN state;
+		INSERT INTO recurring_reminders (cron, timezone, prompt) VALUES ('0 12 * * *', 'UTC', 'existing');
+	`)
+	must(t, err)
+	must(t, migrateReminderState(ctx, db))
+	must(t, migrateReminderState(ctx, db))
+
+	series, err := New(db).ListRecurringReminders(ctx)
+	must(t, err)
+
+	if len(series) != 1 || series[0].Prompt != "existing" || series[0].State.Valid {
+		t.Fatalf("unexpected series after migration: %+v", series)
+	}
+}
+
 func TestDispatchRecurringReminders(t *testing.T) {
 	t.Parallel()
 
@@ -86,7 +107,8 @@ func TestDispatchRecurringReminders(t *testing.T) {
 			('TZ=UTC 0 12 * * *', 'America/Los_Angeles', NULL, 'timezone prefix'),
 			('0 12 * * *', 'Not/A_Timezone', NULL, 'invalid timezone'),
 			('0 12 * * *', '', NULL, 'empty timezone'),
-			('0 12 * * *', 'Local', NULL, 'local timezone')
+			('0 12 * * *', 'Local', NULL, 'local timezone');
+		UPDATE recurring_reminders SET state = '{"score":[10,7]}' WHERE id = 1;
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +122,7 @@ func TestDispatchRecurringReminders(t *testing.T) {
 
 	for _, want := range []string{
 		"Series ID: 1",
+		`State: {"score":[10,7]}`,
 		"Cron: 0 12 * * *",
 		"Timezone: America/Los_Angeles",
 		"Scheduled for: 2026-06-01T12:00:00-07:00",

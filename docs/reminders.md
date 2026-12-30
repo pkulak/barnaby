@@ -5,8 +5,9 @@ Barnaby has one-shot and recurring reminders. Both are delivered through the bac
 Enable the bundled `reminders` Pi extension to give the agent structured tools:
 
 - `remind_at(when, prompt)` — schedule a one-shot reminder
-- `remind_cron(cron, timezone, prompt, end_at?)` — schedule a recurring reminder
-- `remind_list()` — list pending one-shot and recurring reminders
+- `remind_cron(cron, timezone, prompt, end_at?, state?)` — schedule a recurring reminder
+- `remind_update_state(id, state)` — replace a recurring reminder’s state
+- `remind_list()` — list pending one-shot and recurring reminders, including their state
 - `remind_cancel(id, recurring)` — cancel a one-shot reminder or recurring series
 
 Reminder prompts must be self-contained. The background session does not receive chat history.
@@ -27,6 +28,17 @@ Only a series that fires at most once a day, with a single number in both the mi
 Recurring reminders are deliberately loose scheduling. Missed or failed occurrences are not retried, and downtime does not produce catch-up reminders. Before a recurring occurrence is queued, Barnaby counts queued background triggers; it skips the occurrence when there are already five. One-shot reminders and trigger-pipe events are not capped.
 
 Canceling or reaching the optional inclusive end time deletes a recurring series. An occurrence already queued when the series is canceled may still run.
+
+## Remembering values between runs
+
+Pass a JSON object as `state` to `remind_cron` when a run needs to know what the previous run saw. For example, a score monitor can start with `{"home":10,"away":7}`. Each trigger includes the series ID and the state when the occurrence was queued:
+
+```text
+Series ID: 29
+State: {"home":10,"away":7}
+```
+
+When the score changes, call `remind_update_state(id=29, state={"home":17,"away":7})`. This replaces the whole object. You can also set state on a series that started without it. State survives restarts and goes away when the series ends or you cancel it.
 
 ## Background session
 

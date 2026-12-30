@@ -155,7 +155,7 @@ RETURNING id, fire_at, prompt;
 INSERT INTO reminders (fire_at, prompt) VALUES (?, ?);
 
 -- name: ListRecurringReminders :many
-SELECT id, cron, timezone, end_at, prompt
+SELECT id, cron, timezone, end_at, prompt, state
 FROM recurring_reminders
 ORDER BY id;
 

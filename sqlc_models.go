@@ -37,6 +37,7 @@ type RecurringReminders struct {
 	Timezone string
 	EndAt    sql.NullString
 	Prompt   string
+	State    sql.NullString
 }
 
 type Reminders struct {

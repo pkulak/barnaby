@@ -7,7 +7,8 @@
  *
  * Tools:
  *   remind_at(when, prompt)                         — schedule a one-shot reminder
- *   remind_cron(cron, timezone, prompt, end_at?)   — schedule a recurring reminder
+ *   remind_cron(cron, timezone, prompt, end_at?, state?) — schedule a recurring reminder
+ *   remind_update_state(id, state) — replace a series' state
  *   remind_list()                                  — list active reminders
  *   remind_cancel(id, recurring)                   — cancel either kind
  *
@@ -154,6 +155,10 @@ function routePrompt(prompt: string, roomId: string): string {
   return `Your response must begin with this exact routing line:\n<send-to>${roomId}</send-to>\n\n${prompt}`;
 }
 
+const reminderState = Type.Object({}, {
+  additionalProperties: true,
+  description: "JSON object included in each occurrence as State. Use it to remember values between runs.",
+});
 
 export default function remindersExtension(pi: ExtensionAPI) {
   if (!DB_PATH) {
@@ -228,6 +233,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
         description: "IANA name, e.g. America/Los_Angeles. Default to the frontmatter timezone.",
       }),
       prompt: Type.String(),
+      state: Type.Optional(reminderState),
       end_at: Type.Optional(
         Type.String({
           description:
@@ -243,8 +249,9 @@ export default function remindersExtension(pi: ExtensionAPI) {
       checkEndAt(expression, endAt);
       const prompt = routePrompt(params.prompt, currentRoomId(ctx));
       const out = await sqlite(
-        `INSERT INTO recurring_reminders (cron, timezone, end_at, prompt) VALUES (` +
-          `${q(expression)}, ${q(timezone)}, ${endAt ? q(endAt) : "NULL"}, ${q(prompt)}); ` +
+        `INSERT INTO recurring_reminders (cron, timezone, end_at, prompt, state) VALUES (` +
+          `${q(expression)}, ${q(timezone)}, ${endAt ? q(endAt) : "NULL"}, ${q(prompt)}, ` +
+          `${params.state ? q(JSON.stringify(params.state)) : "NULL"}); ` +
           `SELECT last_insert_rowid();`,
         signal,
       );
@@ -268,16 +275,40 @@ export default function remindersExtension(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "remind_update_state",
+    label: "Update recurring reminder state",
+    description:
+      "Replace the entire state of a recurring reminder. Use the Series ID from the trigger or remind_list.",
+    parameters: Type.Object({
+      id: Type.Integer(),
+      state: reminderState,
+    }),
+    async execute(_id, params, signal) {
+      const out = await sqlite(
+        `UPDATE recurring_reminders SET state = ${q(JSON.stringify(params.state))} ` +
+          `WHERE id = ${params.id} RETURNING id;`,
+        signal,
+      );
+      if (!out) throw new Error(`No recurring reminder with id ${params.id}.`);
+      return {
+        content: [{ type: "text", text: `Updated state for recurring reminder #${out}.` }],
+        details: { id: params.id },
+      };
+    },
+  });
+
+  pi.registerTool({
     name: "remind_list",
     label: "List reminders",
-    description: "List pending one-shot reminders and active recurring reminders.",
+    description: "List pending one-shot reminders and active recurring reminders with their state.",
     parameters: Type.Object({}),
     async execute(_id, _params, signal) {
       const out = await sqlite(
         `SELECT 'one-shot #' || id || '  ' || fire_at || '  ' || prompt ` +
           `FROM reminders ORDER BY fire_at; ` +
           `SELECT 'recurring #' || id || '  ' || cron || '  [' || timezone || ']  ends ' || ` +
-          `COALESCE(end_at, 'never') || '  ' || prompt FROM recurring_reminders ORDER BY id;`,
+          `COALESCE(end_at, 'never') || '  ' || prompt || ` +
+          `COALESCE(char(10) || 'State: ' || state, '') FROM recurring_reminders ORDER BY id;`,
         signal,
       );
       return {

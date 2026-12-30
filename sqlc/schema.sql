@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS recurring_reminders (
     cron      TEXT NOT NULL,  -- five-field cron expression
     timezone  TEXT NOT NULL,  -- IANA timezone name
     end_at    TEXT,           -- optional ISO 8601 timestamp with offset
-    prompt    TEXT NOT NULL
+    prompt    TEXT NOT NULL,
+    state     TEXT            -- optional JSON object
 );
 
 CREATE TABLE IF NOT EXISTS inbox (
