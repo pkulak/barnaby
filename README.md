@@ -1,79 +1,48 @@
 # Barnaby
 
-Barnaby is a Matrix bot that puts an AI agent in your group chats. It's built
-for rooms where most messages aren't meant for the bot: it reads along, records
-what it skipped in its session, and answers when someone addresses it.
+Barnaby is a Matrix bot that puts an AI agent in your group chats. It's built for
+rooms where most messages aren't meant for the bot: it reads along, keeps
+skipped messages in its context, and replies when someone addresses it.
 
-The agent is [pi](https://github.com/badlogic/pi-mono), a coding agent with
-built-in tools, session persistence, auto-compaction, and multi-provider LLM
-support. Barnaby doesn't reimplement any of that. It runs pi as a long-lived
-subprocess over its RPC protocol and handles the chat side.
+The agent is [pi](https://github.com/earendil-works/pi), a coding agent with
+built-in tools, session persistence, compaction, and multi-provider LLM support.
+Barnaby runs pi as a subprocess and handles Matrix, scheduling, and optional
+HTTP interfaces.
 
-## Features
+## What it does
 
-- Prompts include the time, sender, and room. The bot can join several rooms
-  and post to any of them.
-- An optional script decides which group messages go to the agent (see
-  [Group message routing](docs/configuration.md#group-message-routing)).
-  Skipped messages are recorded in the chat session without calling the
-  model, so the agent has them the next time it's addressed.
-- The agent can react instead of replying, or answer `NO_REPLY` to stay quiet.
-- One-shot reminders, recurring cron reminders, and external trigger pipes run
-  in their own Pi session, separate from chat.
-- A Home Assistant voice API and an MCP endpoint let Assist or another AI
-  assistant hand requests to Barnaby, each with its own Pi session.
+- Joins one or more Matrix rooms and includes the time, sender, and room with
+  each message.
+- Optionally runs a script to decide which group messages need a reply (see
+  [Group message routing](docs/configuration.md#group-message-routing)). Skipped
+  messages stay in the chat session without calling the model, so the agent has
+  them next time it's addressed.
+- Can react instead of replying, or return `NO_REPLY` to stay quiet.
+- Runs one-shot reminders, recurring cron reminders, and external trigger pipes
+  in a separate background session.
+- Optionally exposes an HTTP voice API for Home Assistant Assist and an MCP
+  endpoint for other AI assistants, each in its own session.
 
 Matrix is the only chat transport.
 
-## How It Works
-
-Barnaby runs a chat agent plus a separate background agent for reminders and
-external triggers. It can also expose an authenticated text-turn API for use as
-a Home Assistant conversation agent, backed by a third Pi session, and an MCP
-endpoint that hands requests to a fourth.
-
-Setting `BARNABY_MATRIX_ROOM_ID` gives background work and voice file delivery
-a stable default room, and enables multi-room invite handling.
-
-```mermaid
-graph LR
-    Matrix -->|message| Inbox[(Inbox)]
-    Reminders[(reminders)] -->|due| Inbox
-    Trigger["trigger.pipe"] -->|external| Inbox
-    HA["Home Assistant Assist"] -->|text turn| HTTP["voice HTTP API"] --> Inbox
-    Client["MCP client"] -->|ask| MCPAPI["MCP endpoint"] --> Inbox
-    Inbox -->|chat items| Chat["chat worker"] -->|RPC| ChatPi["chat pi"]
-    Inbox -->|triggers| Background["background worker"] -->|RPC| BackgroundPi["background pi"]
-    Inbox -->|voice turns| Voice["voice worker"] -->|RPC| VoicePi["voice pi"]
-    Inbox -->|MCP requests| MCP["MCP worker"] -->|RPC| MCPPi["MCP pi"]
-    ChatPi -->|response| Matrix
-    BackgroundPi -->|response| Matrix
-    VoicePi -->|text| HTTP --> HA
-    MCPPi -->|text| MCPAPI --> Client
-```
-
-The Go service receives Matrix messages, optional HTTP voice turns, and optional
-MCP requests, forwards them to the appropriate Pi process, and routes the
-response back to the original transport.
-
 > [!WARNING]
 > There is no whitelisting, permission system, or tool filtering. Trying to bolt
-> that onto LLM tool use is inherently futile — the model will find a way around
-> it. The only real protection is running Barnaby in a containerized or sandboxed
-> environment. **Use a NixOS container, VM, or similar isolation.** The included
-> NixOS module does exactly that. Don't run it on a machine where you'd mind the
-> LLM running arbitrary commands.
+> that onto LLM tool use is futile — the model will find a way around it. The
+> only real protection is isolation. **Run Barnaby in a NixOS container, VM, or
+> similar sandbox.** The included NixOS module runs each instance in its own
+> systemd-nspawn container. Don't run it on a machine where you'd mind the LLM
+> running arbitrary commands.
 
 ## Documentation
 
-- **[Tutorial](docs/tutorial.md)** — Step-by-step NixOS deployment with Matrix
-- **[Configuration](docs/configuration.md)** — Environment variables, Matrix settings, secrets, and authentication
-- **[Home Assistant voice assistant](docs/voice-assistant.md)** — HTTP text turns, the dedicated voice session, and Assist setup
-- **[MCP endpoint](docs/mcp.md)** — Letting another AI assistant, such as LibreChat, hand requests to Barnaby
-- **[Skills](docs/skills.md)** — Teaching the agent new capabilities via markdown instructions
+- **[Tutorial](docs/tutorial.md)** — NixOS deployment with Matrix
+- **[Configuration](docs/configuration.md)** — Commands, environment variables, scripts, and authentication
+- **[Home Assistant voice assistant](docs/voice-assistant.md)** — HTTP text-turn API and Assist setup
+- **[MCP endpoint](docs/mcp.md)** — Exposing Barnaby to another AI assistant, such as LibreChat
+- **[Skills](docs/skills.md)** — Bundled and custom markdown skills
 - **[Extensions](docs/extensions.md)** — TypeScript lifecycle hooks and custom tools
-- **[Reminders](docs/reminders.md)** — One-shot reminders, recurring schedules, and trigger pipes
-- **[Memory](docs/memory.md)** — Nightly notes from past conversations, and how the agent searches them
+- **[Reminders](docs/reminders.md)** — One-shot reminders, cron schedules, and trigger pipes
+- **[Memory](docs/memory.md)** — Nightly notes from past sessions and ephemeral mode
 
 ## Origins
 

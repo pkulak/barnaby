@@ -1,29 +1,24 @@
 # Extensions
 
-Pi supports [extensions](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md)
-— TypeScript modules that hook into the agent lifecycle, register custom tools,
-and modify behavior. Barnaby passes extension paths to pi via a generated
-`settings.json` in `PI_CODING_AGENT_DIR`.
+Pi supports
+[extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
+— TypeScript modules that hook into the agent lifecycle and register custom
+tools.
 
 ## NixOS module
 
-The NixOS module provides a declarative `extensions` option. Set a value to
-`true` to enable a packaged extension that ships with the barnaby flake, or
-pass a path for a custom extension:
+Set a bundled extension to `true`, `false` to disable it, or pass a path to a
+custom `.ts` file or directory with an `index.ts`:
 
 ```nix
 services.barnaby.instances.barnaby.extensions = {
-  reminders = true;                  # packaged extension (resolved from flake)
+  reminders = true;                  # bundled extension
   my-ext = ./extensions/my-ext.ts;   # custom extension
 };
 ```
 
-Setting a value to `false` explicitly disables an extension (useful for
-overriding defaults from other modules). The attrset is mergeable across NixOS
-module files.
-
-Extra keys for pi's `settings.json` (e.g. `packages`, `compaction`) can be
-added via `piSettings`:
+To pass extra keys to pi's `settings.json` (such as `packages` or `compaction`),
+use `piSettings`:
 
 ```nix
 services.barnaby.instances.barnaby.piSettings = {
@@ -31,26 +26,16 @@ services.barnaby.instances.barnaby.piSettings = {
 };
 ```
 
-## Packaged extensions
+## Bundled extensions
 
-### reminders
-
-Structured tools for scheduling, listing, and cancelling one-shot reminders.
-The SQLite binary is patched into the extension at build time, so it does not
-need to be added to `extraPackages`.
-
-```nix
-services.barnaby.instances.barnaby.extensions.reminders = true;
-```
-
-See [Reminders](reminders.md) for usage details and
-[`extensions/reminders/`](../extensions/reminders/) for the source.
+- **`reminders`** — Structured tools for scheduling, listing, and canceling
+  one-shot and recurring reminders. See [Reminders](reminders.md).
 
 ## Writing an extension
 
-See the [pi extensions documentation](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md)
-for the full API. In short, create a TypeScript file that exports a default
-function receiving the `ExtensionAPI`:
+Export a default function receiving `ExtensionAPI` (see the
+[pi extensions docs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
+for the full API):
 
 ```typescript
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
@@ -66,8 +51,3 @@ export default function (pi: ExtensionAPI) {
   });
 }
 ```
-
-To package an extension for the NixOS module, add it under `extensions/<name>/`
-with an `index.ts` entry point, create a package in `nix/`, and expose it in
-`flake.nix` as `extension-<name>`. The module resolves `extensions.<name> = true`
-to the corresponding flake package output.

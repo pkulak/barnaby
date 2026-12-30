@@ -1,35 +1,29 @@
 # Skills
 
-Pi supports skills — markdown files that extend the agent's capabilities by
-providing instructions and examples for specific tasks. Each skill is a directory
-containing a `SKILL.md` file with a YAML frontmatter (`name`, `description`) and
-the skill's instructions.
-
-Barnaby does not enable any skills by default. Add only the skills you want the
-agent to see.
+Skills are markdown files (`SKILL.md` inside a subdirectory) that teach pi how
+to perform specific tasks. Barnaby enables no skills by default.
 
 ## Bundled skills
 
-Barnaby ships a few skills in `skills/`:
-
 | Skill | What it does | Needs |
 |---|---|---|
-| `calendar` | Reads, adds, changes, and cancels events on CalDAV calendars, in the local timezone (`TZ`) | `CALDAV_URL`, `CALDAV_USERNAME`, and `CALDAV_PASSWORD` |
-| `image` | Generates or edits images (`microsoft/mai-image-2.6`) | `OPENROUTER_API_KEY` |
-| `transcribe` | Transcribes voice messages and other audio (`microsoft/mai-transcribe-2`) | `OPENROUTER_API_KEY` |
-| `sports-scores` | Scores, schedules, standings, and rankings from ESPN, in the local timezone (`TZ`) | `OPENROUTER_API_KEY` for team search only |
-| `sports-monitor` | Reports score changes, a threshold, or the final result of a live game | The `sports-scores` skill and the `reminders` extension |
-| `weather` | Current conditions, forecasts, precipitation timing, AQI, and severe-weather events from Tomorrow.io and PurpleAir | `TOMORROWIO_API_KEY`, and `WEATHER_HOME` (`latitude,longitude`) for a default location |
-| `web-search` | Searches the web, news, images, videos, and podcasts with Kagi | `KAGI_KEY` |
+| `calendar` | Reads, adds, changes, and cancels CalDAV events in local time (`TZ`) | `CALDAV_URL`, `CALDAV_USERNAME`, `CALDAV_PASSWORD` |
+| `image` | Generates or edits images | `OPENROUTER_API_KEY` |
+| `transcribe` | Transcribes voice messages and audio attachments | `OPENROUTER_API_KEY` |
+| `sports-scores` | Scores, schedules, standings, and rankings from ESPN (`TZ`) | `OPENROUTER_API_KEY` (for team search) |
+| `sports-monitor` | Watches a live game for score changes, thresholds, or final results | `sports-scores` skill and `reminders` extension |
+| `weather` | Current conditions, forecasts, precipitation, AQI, and alerts (Tomorrow.io, PurpleAir) | `TOMORROWIO_API_KEY`; optional `WEATHER_HOME` (`lat,lon`) |
+| `web-search` | Web, news, image, video, and podcast search via Kagi | `KAGI_KEY` |
 
-`sports-scores` matches team names with Jev, so it has no list of favorite teams. If
-"Ducks" should mean Oregon rather than Anaheim, say which teams the family follows in
-the soul.
+For `sports-scores`, if a team nickname is ambiguous (like "Ducks" for Oregon
+vs. Anaheim), mention your preferred teams in `SOUL.md`.
 
-## NixOS module
+## Enabling skills
 
-The NixOS module provides a declarative `skills` option — an attrset mapping
-skill names to directories:
+### NixOS module
+
+Set a bundled skill to `true` (which also adds its runtime packages to the
+service's `PATH`), `false` to disable, or a directory path for a custom skill:
 
 ```nix
 services.barnaby.instances.barnaby.skills = {
@@ -38,17 +32,12 @@ services.barnaby.instances.barnaby.skills = {
 };
 ```
 
-`true` enables a bundled skill and adds the packages it runs (Python, curl, and
-so on) to the end of the service's `PATH`. All entries are assembled into a
-single directory via `linkFarm` and passed to pi through `BARNABY_PI_SKILLS_DIR`.
-The attrset is mergeable, so skills can be added from multiple NixOS module files.
+### Standalone
 
-## Environment variables
+Point `BARNABY_PI_SKILLS_DIR` at a directory whose subdirectories each contain a
+`SKILL.md`:
 
-When not using the NixOS module, point `BARNABY_PI_SKILLS_DIR` at a directory
-whose subdirectories are scanned for `SKILL.md` files:
-
-```
+```text
 BARNABY_PI_SKILLS_DIR=/path/to/skills-directory
 ```
 
@@ -67,7 +56,6 @@ metadata:
 Instructions for the agent on how to use this skill...
 ```
 
-`metadata.requires-env` is an optional, comma-separated list of environment
-variable names. At startup, Barnaby logs a warning and skips the skill for
-both Pi and MCP if any listed variable is unset or empty. Only list variables
-the whole skill needs.
+`metadata.requires-env` is an optional comma-separated list of environment
+variables. At startup, Barnaby logs a warning and skips the skill (for both pi
+and MCP) if any listed variable is unset or empty.

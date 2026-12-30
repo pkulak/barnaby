@@ -1,74 +1,94 @@
 # Reminders
 
-Barnaby has one-shot and recurring reminders. Both are delivered through the background agent session, separately from chat, and use a one-minute scheduler.
+Barnaby supports one-shot and recurring reminders, checked on a one-minute
+schedule and executed in a separate background session.
 
-Enable the bundled `reminders` Pi extension to give the agent structured tools:
+Enable the bundled `reminders` extension to give the agent reminder tools:
+
+```nix
+services.barnaby.instances.barnaby.extensions.reminders = true;
+```
+
+Outside Nix, make sure `sqlite3` is on `PATH`.
+
+The extension provides five tools:
 
 - `remind_at(when, prompt)` — schedule a one-shot reminder
 - `remind_cron(cron, timezone, prompt, end_at?, state?)` — schedule a recurring reminder
-- `remind_update_state(id, state)` — replace a recurring reminder’s state
-- `remind_list()` — list pending one-shot and recurring reminders, including their state
+- `remind_update_state(id, state)` — replace a recurring reminder's state
+- `remind_list()` — list pending one-shot and recurring reminders, including state
 - `remind_cancel(id, recurring)` — cancel a one-shot reminder or recurring series
 
-Reminder prompts must be self-contained. The background session does not receive chat history.
+Reminder prompts must be self-contained because the background session has no
+chat history. Reminders reply in the room where they were scheduled (or the
+default room if set from voice or a background run), unless the prompt already
+contains `<send-to>`.
 
-A reminder replies in the room it was set in. When the scheduling message's frontmatter names a room, the tools prepend a routing line telling the background agent to start its response with `<send-to>` for that room. Prompts that already contain `<send-to>` are left alone, and reminders set from voice or background runs go to the default room.
+## Schedules and limits
 
-One-shot timestamps and optional recurring end times use ISO 8601 with an explicit timezone. Recurring reminders use a five-field cron expression and an explicit IANA timezone:
+One-shot timestamps and optional recurring `end_at` values use ISO 8601 with an
+explicit timezone. Recurring reminders take a five-field cron expression
+(`minute hour day-of-month month day-of-week`) and an IANA timezone:
 
 ```text
 cron:     0 12 * * 1
 timezone: America/Los_Angeles
 ```
 
-This fires every Monday at noon Pacific time. Cron fields are `minute hour day-of-month month day-of-week`. When both day fields are restricted, either one can match.
+Only series that run at most once a day (a single number in both minute and hour
+fields) may omit `end_at`. More frequent schedules (such as `*/3 * * * *`) must
+set `end_at` within 7 days so agents don't leave fast polling jobs running
+indefinitely.
 
-Only a series that fires at most once a day, with a single number in both the minute and hour fields, may run without an end time. Anything more frequent, such as `*/3 * * * *` or `0 8,20 * * *`, must set an end time within 7 days. Agents tend to start fast polling series and forget to cancel them.
-
-Recurring reminders are deliberately loose scheduling. Missed or failed occurrences are not retried, and downtime does not produce catch-up reminders. Before a recurring occurrence is queued, Barnaby counts queued background triggers; it skips the occurrence when there are already five. One-shot reminders and trigger-pipe events are not capped.
-
-Canceling or reaching the optional inclusive end time deletes a recurring series. An occurrence already queued when the series is canceled may still run.
+Recurring reminders are best-effort: missed or failed runs aren't retried, and
+downtime doesn't trigger catch-up runs. A recurring occurrence is skipped if 5
+background triggers are already queued (one-shot reminders and trigger-pipe
+events aren't capped). Reaching `end_at` or canceling deletes the series, though
+an already-queued occurrence may still run.
 
 ## Remembering values between runs
 
-Pass a JSON object as `state` to `remind_cron` when a run needs to know what the previous run saw. For example, a score monitor can start with `{"home":10,"away":7}`. Each trigger includes the series ID and the state when the occurrence was queued:
+Pass a JSON object as `state` to `remind_cron` when a run needs to compare
+against the previous run (for example, `{"home":10,"away":7}` for a score
+monitor). Each trigger includes the series ID and current state:
 
 ```text
 Series ID: 29
 State: {"home":10,"away":7}
 ```
 
-When the score changes, call `remind_update_state(id=29, state={"home":17,"away":7})`. This replaces the whole object. You can also set state on a series that started without it. State survives restarts and goes away when the series ends or you cancel it.
+Call `remind_update_state(id, state)` to replace the whole object. State
+persists across restarts and is deleted when the series ends or is canceled.
 
 ## Background session
 
-Reminders and trigger-pipe events share one background Pi process, but every run starts with empty context: Barnaby resets the session before each trigger. The background session is independent from chat and has the same working directory, tools, skills, and system prompt, plus a note that its response is the message Barnaby posts to Matrix. Set these optional overrides to use a cheaper model for background work:
+Reminders and trigger-pipe events run in a dedicated background Pi process with
+empty context on every run, sharing the normal working directory, tools, skills,
+and soul. Tool calls and infrastructure errors are logged instead of posted to
+Matrix; normal replies go to Matrix, and `NO_REPLY` stays silent.
 
-- `BARNABY_BACKGROUND_PI_PROVIDER`
-- `BARNABY_BACKGROUND_PI_MODEL`
+You can use a cheaper model for background work, with an optional fallback when
+that provider fails:
 
-Each falls back to its `BARNABY_PI_*` equivalent. Background tool calls and infrastructure errors are logged rather than sent to Matrix. Normal replies still go to Matrix; `NO_REPLY` remains silent.
+- `BARNABY_BACKGROUND_PI_PROVIDER` / `BARNABY_BACKGROUND_PI_MODEL` — override
+  the chat provider and model
+- `BARNABY_BACKGROUND_FALLBACK_PI_MODEL` /
+  `BARNABY_BACKGROUND_FALLBACK_PI_PROVIDER` — finish a failed run on another
+  model (must be in pi's model registry) and stay on it for
+  `BARNABY_BACKGROUND_FALLBACK_COOLDOWN` (default `1h`)
 
-A cheap model tier can fail outright for a while. Set `BARNABY_BACKGROUND_FALLBACK_PI_MODEL` to finish those runs on another model. When a run fails with a provider error after Pi's own retries, Barnaby switches the same session to the fallback and sends "Continue." The fallback sees the whole transcript, including tool calls that already succeeded, so it picks up where the run stopped. Later runs stay on the fallback for `BARNABY_BACKGROUND_FALLBACK_COOLDOWN` (default `1h`), then return to the primary model. `BARNABY_BACKGROUND_FALLBACK_PI_PROVIDER` defaults to the background provider. The fallback model must be in Pi's model registry.
-
-Background runs don't save Pi transcripts. Messages posted to Matrix still appear in chat context.
-
-Use `!background-stop` to abort the active background task. `!background-restart` kills the background process; the next task would start fresh anyway. Both leave chat and queued reminders alone.
+Use `!background-stop` in Matrix to abort the active background task, or
+`!background-restart` to restart the background process. Both leave chat and
+queued reminders alone.
 
 ## Trigger pipe
 
-External processes can wake the background agent by writing to the session directory's named pipe:
+External processes can trigger the background agent by writing a line to:
 
 ```text
 <session-dir>/trigger.pipe
 ```
 
-Each line is a separate trigger. The pipe is unauthenticated: any process that can write to it can inject prompts into Pi, which has full tool access. The FIFO is mode `0664`, so make sure only trusted processes are in the `barnaby` group.
-
-### Enabling on NixOS
-
-```nix
-services.barnaby.instances.barnaby.extensions.reminders = true;
-```
-
-This pulls the flake's `extension-reminders` package, which bakes the `sqlite3` store path into the extension. For non-Nix installs the extension falls back to PATH lookup, so make sure `sqlite3` is available there.
+Each line is queued as a separate trigger. The FIFO is unauthenticated and mode
+`0664` — any process that can write to it can run arbitrary prompts with full
+tool access, so keep only trusted processes in the `barnaby` group.

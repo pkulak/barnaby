@@ -1,8 +1,7 @@
 # Tutorial: NixOS deployment with Matrix
 
 This walkthrough sets up Barnaby as a Matrix bot on NixOS using the included
-NixOS module. The module runs the bot inside a systemd-nspawn container for
-isolation.
+module, which runs each instance inside a systemd-nspawn container.
 
 ## 1. Add the flake inputs
 
@@ -23,12 +22,11 @@ isolation.
 
 ## 2. Create a Matrix account for the bot
 
-Register a new Matrix account on your homeserver for the bot. You'll need:
-- The homeserver URL (e.g. `https://matrix.org`)
-- The bot's full user ID (e.g. `@mybot:matrix.org`)
-- An access token
+Register a Matrix account for the bot on your homeserver. You'll need the
+homeserver URL, the bot's full user ID (e.g. `@mybot:matrix.org`), and an access
+token.
 
-To get an access token, log in with the bot account using `curl`:
+To get an access token with `curl`:
 
 ```bash
 curl -s -X POST https://matrix.org/_matrix/client/v3/login \
@@ -36,9 +34,7 @@ curl -s -X POST https://matrix.org/_matrix/client/v3/login \
   | jq -r '.access_token'
 ```
 
-Or extract it from an existing Matrix client's session.
-
-## 3. Import the module and configure the bot
+## 3. Configure the bot
 
 ```nix
 # configuration.nix
@@ -57,12 +53,11 @@ Or extract it from an existing Matrix client's session.
       BARNABY_PI_PROVIDER = "anthropic";
       BARNABY_PI_MODEL = "claude-sonnet-4-6";
 
-      # Restrict access to specific Matrix users (optional, empty allows all)
+      # Restrict access to specific Matrix users (optional; empty allows all)
       BARNABY_ALLOWED_USERS = "@alice:matrix.org,@bob:matrix.org";
 
-      # Optional: stable default room for triggers/reminders.
-      # When set, Matrix also switches from "join the first room only"
-      # to "join all allowed invited rooms".
+      # Optional: default room for reminders/triggers; also enables joining
+      # all allowed invited rooms instead of only the first one.
       # BARNABY_MATRIX_ROOM_ID = "!your-room-id:matrix.org";
     };
 
@@ -76,19 +71,16 @@ Or extract it from an existing Matrix client's session.
 
 ## 4. Provide secrets
 
-The bot needs a Matrix access token, user ID, and LLM provider credentials.
-Pass secrets into the container using environment files — never put secrets in
-the Nix store.
+Pass secrets via environment files so they stay out of the Nix store. Create a
+file (e.g. `/run/secrets/barnaby-env`) containing:
 
-Create a file (e.g. `/run/secrets/barnaby-env`) containing:
-
-```
+```text
 BARNABY_MATRIX_ACCESS_TOKEN=syt_...
 BARNABY_MATRIX_USER_ID=@mybot:matrix.org
 ANTHROPIC_API_KEY=sk-...
 ```
 
-Then reference it:
+Reference it in your instance config:
 
 ```nix
 services.barnaby.instances.barnaby.environmentFiles = [
@@ -96,34 +88,19 @@ services.barnaby.instances.barnaby.environmentFiles = [
 ];
 ```
 
-If you want one room to act as the bot's default home for background traffic,
-add this to `services.barnaby.instances.barnaby.environment`:
-
-```nix
-BARNABY_MATRIX_ROOM_ID = "!your-room-id:matrix.org";
-```
-
-That variable has two effects:
-
-- reminders and trigger-pipe messages go to that room by default
-- the bot accepts all allowed Matrix invites instead of only the first one
-
-The bot still uses one shared session across rooms and DMs.
-
-**Or use OAuth instead of an API key** — if you have a Claude Pro/Max
-subscription, skip `ANTHROPIC_API_KEY` and authenticate interactively after
-deployment:
+If you have a Claude Pro/Max subscription and prefer OAuth over an API key,
+omit `ANTHROPIC_API_KEY` and log in after deploying:
 
 ```bash
 sudo barnaby-pi auth login
 ```
 
-Pi prints a URL — open it in any browser, log in, and paste the redirect URL
-back into the terminal.
+Open the URL pi prints in any browser, log in, and paste the redirect URL back
+into the terminal.
 
 ## 5. Deploy and verify
 
-After deploying your NixOS configuration:
+After rebuilding NixOS:
 
 ```bash
 # Check the container is running
@@ -132,56 +109,29 @@ machinectl list
 # Follow the bot logs
 journalctl -M barnaby -u barnaby -f
 
-# Interactive pi shell inside the container (requires root)
+# Interactive pi shell inside the container
 sudo barnaby-pi
 ```
 
-Invite the bot to a Matrix room or send it a DM. The bot should respond.
+Invite the bot to a Matrix room or send it a DM and verify it responds.
 
-## 6. Optional: add skills and extensions
+## 6. Optional: skills, extensions, and personality
 
-Skills teach the agent new capabilities. Extensions hook into the agent
-lifecycle:
+Add skills, extensions, and a custom system prompt (`SOUL.md`):
 
 ```nix
 services.barnaby.instances.barnaby = {
   skills = {
-    # Custom skill from a local directory
+    weather = true;
     my-skill = ./skills/my-skill;
   };
 
-  extensions = {
-    # Structured one-shot reminder tools
-    reminders = true;
-  };
+  extensions.reminders = true;
+
+  environment.BARNABY_SOUL_FILE = "${./soul.md}";
 };
 ```
 
-See [Skills](skills.md) and [Extensions](extensions.md) for details.
-
-## 7. Optional: customize the personality
-
-Create a `SOUL.md` file that defines the bot's personality and point to it:
-
-```nix
-services.barnaby.instances.barnaby.environment.BARNABY_SOUL_FILE = "${./soul.md}";
-```
-
-```markdown
-# SOUL.md — Who You Are
-
-## Identity
-- **Name:** My Bot
-- **Vibe:** Helpful, concise, technically competent
-
-## Personality
-Be genuinely helpful. Prefer action over questions. Use the tools available
-to you — read files, run commands, search the web — before asking the user.
-
-## Available Tools
-Beyond the basics: curl, jq, ripgrep, fd, git, python3, w3m
-```
-
-See [Configuration](configuration.md) for the full reference. To use the same
-Barnaby instance as a Home Assistant conversation agent, continue with
-[Home Assistant voice assistant](voice-assistant.md).
+See [Configuration](configuration.md) for all options, [Skills](skills.md) and
+[Extensions](extensions.md) for capabilities, and
+[Home Assistant voice assistant](voice-assistant.md) to add voice support.

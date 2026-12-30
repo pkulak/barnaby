@@ -1,8 +1,10 @@
 # Memory
 
-Barnaby can remember past conversations. Every night, it turns sessions that have gone quiet into short markdown notes, and it gives the agent an index of those notes and instructions for searching them.
+Barnaby can turn quiet conversations into nightly markdown notes and give the
+agent an index to search them.
 
-Nix instances default to **ephemeral sessions**. Turn on memory to keep past sessions and search their notes:
+Nix instances default to **ephemeral sessions**. Enable memory to keep past
+sessions and generate notes:
 
 ```nix
 services.barnaby.instances.barnaby.memory.enable = true;
@@ -10,40 +12,49 @@ services.barnaby.instances.barnaby.memory.enable = true;
 
 ## Ephemeral sessions
 
-Barnaby keeps one chat transcript and one voice transcript on disk. Both resume after an idle shutdown or a service restart. Neither gets archived or turned into notes.
+With memory off, Barnaby keeps only the current chat and voice transcripts on
+disk. Both resume across idle shutdowns and service restarts, and idle sessions
+are compacted and eventually rotated to a fresh session (carrying over recent
+room messages on the next chat turn).
 
-When a session goes idle (30 minutes by default), Barnaby compacts it if it has at least 32,000 tokens or Pi can't report the size. If that would be the seventh compaction, Barnaby deletes the transcript instead. The first chat turn after rotation includes recent messages from that room.
+Use `!restart` or `!voice-restart` to delete the active transcript immediately.
 
-Use `!restart` or `!voice-restart` to delete the corresponding transcript immediately. Chat rotation clears the Matrix reply cache. `!restart` clears both the reply cache and recent history in all rooms.
+> [!WARNING]
+> Turning memory off deletes all but the most recently modified chat and voice
+> transcripts on the next startup. Existing notes and compressed archives stay
+> in place.
 
-**Turning memory off deletes all but the most recently modified chat and voice transcripts on the next startup.** Existing notes and compressed archives stay in place.
-
-Outside Nix, set `BARNABY_PI_EPHEMERAL=true` to opt in.
+Outside Nix, set `BARNABY_PI_EPHEMERAL=true` to enable ephemeral sessions.
 
 ## How memory works
 
-A `barnaby-memory` timer runs inside the instance's container at 03:00. It looks for sessions in `BARNABY_PI_SESSION_DIR` that haven't changed in 3 days, takes up to 10 of them, and runs a bare `pi -p` for each one to write a note. Trivial sessions are archived without a note.
+A `barnaby-memory` timer runs at 03:00 inside the container. It finds up to 10
+sessions in `BARNABY_PI_SESSION_DIR` that haven't changed in 3 days (never
+touching the newest session) and writes a markdown note for each non-trivial
+one:
 
-- Notes go in `~/memory/YYYY/MM/<date>-<title>.md`, one for each session. Each note's frontmatter records when the conversation started and ended, plus its tags.
-- `~/memory/INDEX.md` lists every note, newest first, on one line each.
-- Raw transcripts are compressed into `~/session-archive/<instance>/`, and each note's `archive:` line points to its transcript. The agent can search it with `zstdcat` when someone wants an exact quote.
-- The newest session is never touched, so the current conversation keeps going.
+- Notes are saved to `~/memory/YYYY/MM/<date>-<title>.md`, with an index at
+  `~/memory/INDEX.md`.
+- Raw transcripts are compressed into `~/session-archive/<instance>/` and linked
+  from each note so the agent can search them with `zstdcat` when an exact quote
+  is needed.
+- The agent's system prompt gets instructions for searching notes and archives,
+  and chat runs include `INDEX.md`.
 
-A note is a diary of the people, not of the agent: events, requests and their results, preferences, and follow-ups. The agent's own tooling trouble, URLs, and IDs are left out. The prompt is in [`memory/chat.md`](../memory/chat.md), after the shared [`memory/header.md`](../memory/header.md).
-
-Memory also adds an extension that appends a Memory section to the system prompt. It tells the agent when to check its notes, how to search them and its raw sessions, and not to repeat private details from direct messages in a group room. Chat runs also get `INDEX.md`. Background runs (reminders and triggers) skip the index to stay lean.
+The summarization prompt is in [`memory/chat.md`](../memory/chat.md).
 
 ## Options
 
-| Option | Default | What it does |
+| Option | Default | Description |
 |---|---|---|
-| `memory.enable` | `false` | Adds the nightly timer and the Memory section |
-| `memory.directory` | `/var/lib/<instance>/memory` | The host directory for notes. The agent always sees it at `~/memory`. |
-| `memory.model` | The chat model | The model that writes notes, as `provider/id` with an optional `:thinking` suffix |
+| `memory.enable` | `false` | Enables the nightly timer and memory prompt/index |
+| `memory.directory` | `/var/lib/<instance>/memory` | Host directory for notes (always mounted at `~/memory` in the container) |
+| `memory.model` | Chat model | Model for writing notes, as `provider/id` with an optional `:thinking` suffix |
 
-Each note costs one run of `memory.model` over the whole session, so a cheaper model saves money, but notes are what the agent remembers for good.
-
-A `memory.directory` outside the state directory is bind-mounted read-write. It must already exist and be writable by the container's `barnaby` user. Use this to keep notes in a synced folder or a git repo.
+Each note runs `memory.model` over the full session, so a cheaper model lowers
+cost at the expense of note quality. A `memory.directory` outside the state
+directory is bind-mounted read-write and must already exist and be writable by
+the container's `barnaby` user.
 
 ## Running it by hand
 
@@ -54,11 +65,17 @@ sudo systemctl -M barnaby start barnaby-memory
 sudo journalctl -M barnaby -u barnaby-memory
 ```
 
-The service prints a JSON report with the notes written, failures, sessions archived without a note, and how many idle sessions are left. A session that fails twice is skipped until its entry is removed from `/var/lib/<instance>/session-compact/failures.json`.
+The service logs a JSON summary of notes written, failures, and remaining idle
+sessions. A session that fails twice is skipped until its entry is removed from
+`/var/lib/<instance>/session-compact/failures.json`.
 
-## Using the script elsewhere
+## Using the script outside Barnaby
 
-[`memory/session-compact.py`](../memory/session-compact.py) also works outside Barnaby, such as for your own pi sessions. Pass each session store as `--source NAME:KIND:SESSIONS:NOTES`. `chat` sources hold one agent's sessions, and `coding` sources hold a directory per project, like `~/.pi/agent/sessions`. Only a chat prompt ships with Barnaby, so give coding sources one with `--prompt coding=FILE`:
+[`memory/session-compact.py`](../memory/session-compact.py) also works on
+standalone pi sessions. Pass each store as `--source NAME:KIND:SESSIONS:NOTES`
+(`chat` for one agent's sessions, `coding` for per-project directories like
+`~/.pi/agent/sessions`). Only a `chat` prompt ships with Barnaby, so pass
+`--prompt coding=FILE` for coding sessions:
 
 ```bash
 memory/session-compact.py \
@@ -68,6 +85,9 @@ memory/session-compact.py \
   run --limit 5
 ```
 
-Run `plan --dry-run --limit 100` instead of `run` to see what's waiting without changing anything. Pass `--no-index` to skip `INDEX.md` when no agent loads it.
+Useful flags:
 
-Pass `--no-notes` to archive idle sessions without writing notes. That needs no model or prompt, so it costs nothing, and with `--archive DIR` it makes a cheap backup. Every idle session is archived in one run, whatever `--limit` says.
+- `plan --dry-run --limit 100` — preview what's waiting without modifying anything
+- `--no-index` — skip rebuilding `INDEX.md`
+- `--no-notes` — archive all idle sessions without writing notes (needs no model
+  or prompt; ignores `--limit`)
