@@ -13,8 +13,20 @@ import (
 
 // Background runs never resume, and MCP keys don't survive a restart.
 func initSessions(cfg *Config) error {
+	var persistent []string
+
+	for _, dir := range []string{cfg.Pi.SessionDir, cfg.VoicePi.SessionDir} {
+		if dir != "" {
+			persistent = append(persistent, filepath.Clean(dir))
+		}
+	}
+
 	for _, dir := range []string{cfg.BackgroundPi.SessionDir, cfg.MCPPi.SessionDir} {
-		if filepath.Clean(dir) == filepath.Clean(cfg.Pi.SessionDir) || filepath.Clean(dir) == filepath.Clean(cfg.VoicePi.SessionDir) {
+		if dir == "" {
+			continue
+		}
+
+		if slices.Contains(persistent, filepath.Clean(dir)) {
 			return fmt.Errorf("temporary session directory %q overlaps chat or voice", dir)
 		}
 
@@ -27,7 +39,7 @@ func initSessions(cfg *Config) error {
 		return nil
 	}
 
-	for _, dir := range []string{cfg.Pi.SessionDir, cfg.VoicePi.SessionDir} {
+	for _, dir := range persistent {
 		if err := pruneTranscripts(dir, true); err != nil {
 			return err
 		}

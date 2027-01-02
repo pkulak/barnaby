@@ -15,6 +15,7 @@ import (
 )
 
 type Config struct {
+	ChatOnly     bool
 	Matrix       MatrixConfig
 	Pi           PiConfig
 	BackgroundPi PiConfig
@@ -32,9 +33,6 @@ type HTTPConfig struct {
 	BearerToken string
 	// MCPBearerToken enables the /mcp endpoint on the same listener.
 	MCPBearerToken string
-	// VoicePrompt is appended to the voice worker's system prompt, after the
-	// built-in voice instructions.
-	VoicePrompt string
 	// VoiceShortcutScript optionally answers a voice turn before it reaches the worker.
 	VoiceShortcutScript string
 }
@@ -61,10 +59,11 @@ type PiConfig struct {
 	Model      string
 	// WorkingDir is the agent's cwd. In system prompts, refer to this as the
 	// "working directory".
-	WorkingDir   string
-	IdleTimeout  time.Duration
-	SystemPrompt string
-	Skills       []string
+	WorkingDir          string
+	IdleTimeout         time.Duration
+	SystemPrompt        string
+	ReplaceSystemPrompt bool
+	Skills              []string
 	// CompactOnIdle reduces the context Pi loads when it resumes.
 	CompactOnIdle bool // BARNABY_PI_COMPACT_ON_IDLE
 	Ephemeral     bool // Keep only the current chat and voice transcripts.
@@ -99,8 +98,6 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
-	skills := discoverSkills(env.str("BARNABY_PI_SKILLS_DIR"), env)
-	allowedUsers := parseAllowedUsers(env.list("BARNABY_ALLOWED_USERS"))
 	workingDir := env.or("BARNABY_PI_WORKING_DIR", "/var/lib/barnaby")
 
 	groupTriggerScript, err := env.executable("BARNABY_GROUP_TRIGGER_SCRIPT")
@@ -113,31 +110,17 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
-	httpCfg, err := loadHTTPConfig(env)
-	if err != nil {
-		return nil, err
-	}
-
-	backgroundPi, err := loadBackgroundPiConfig(env, workingDir, idleTimeout, skills)
-	if err != nil {
-		return nil, err
-	}
-
 	cfg := &Config{
 		Matrix: MatrixConfig{
 			Homeserver:   env.str("BARNABY_MATRIX_HOMESERVER"),
 			UserID:       env.str("BARNABY_MATRIX_USER_ID"),
 			AccessToken:  env.str("BARNABY_MATRIX_ACCESS_TOKEN"),
 			DeviceID:     env.str("BARNABY_MATRIX_DEVICE_ID"),
-			AllowedUsers: allowedUsers,
+			AllowedUsers: parseAllowedUsers(env.list("BARNABY_ALLOWED_USERS")),
 			PickleKey:    env.or("BARNABY_MATRIX_PICKLE_KEY", "barnaby-default-pickle-key"),
 			CryptoDBPath: env.or("BARNABY_MATRIX_CRYPTO_DB", filepath.Join(workingDir, "crypto.db")),
 		},
-		Pi:                 loadPiConfig(env, workingDir, idleTimeout, skills),
-		BackgroundPi:       backgroundPi,
-		VoicePi:            loadVoicePiConfig(env, workingDir, idleTimeout, skills),
-		MCPPi:              loadMCPPiConfig(env, workingDir, idleTimeout, skills),
-		HTTP:               httpCfg,
+		Pi:                 loadPiConfig(env, workingDir, idleTimeout),
 		GroupTriggerScript: groupTriggerScript,
 		ProgressScript:     progressScript,
 	}
@@ -145,6 +128,50 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 	if err := cfg.Matrix.validate(); err != nil {
 		return nil, err
 	}
+
+	cfg.ChatOnly, err = env.chatOnly()
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg.ChatOnly {
+		// Explicit --extension keeps the room-context command, but --no-tools
+		// disables its attachment tool along with Pi's built-ins.
+		cfg.Pi.BinaryArgs = []string{
+			"--no-tools", "--no-extensions", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates",
+		}
+		cfg.Pi.ReplaceSystemPrompt = true
+		cfg.Pi.SystemPrompt += chatOnlyPrompt
+
+		return cfg, nil
+	}
+
+	return cfg.loadFullConfig(env)
+}
+
+func (cfg *Config) loadFullConfig(env envReader) (*Config, error) {
+	var err error
+
+	cfg.HTTP, err = loadHTTPConfig(env)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.Pi.SystemPrompt += matrixSystemPromptExtra
+	cfg.Pi.Skills = discoverSkills(env.str("BARNABY_PI_SKILLS_DIR"), env)
+
+	cfg.BackgroundPi, err = loadBackgroundPiConfig(env, cfg.Pi)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.VoicePi, err = loadVoicePiConfig(env, cfg.Pi)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.MCPPi = loadMCPPiConfig(env, cfg.Pi)
 
 	return cfg, nil
 }
@@ -161,15 +188,6 @@ func loadHTTPConfig(env envReader) (HTTPConfig, error) {
 
 	if httpCfg.MCPBearerToken != "" && httpCfg.Listen == "" {
 		return HTTPConfig{}, errors.New("BARNABY_HTTP_LISTEN is required when BARNABY_MCP_BEARER_TOKEN is set")
-	}
-
-	if path := env.str("BARNABY_VOICE_PROMPT_FILE"); path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return HTTPConfig{}, fmt.Errorf("BARNABY_VOICE_PROMPT_FILE: %w", err)
-		}
-
-		httpCfg.VoicePrompt = strings.TrimSpace(string(data))
 	}
 
 	shortcutScript, err := env.executable("BARNABY_VOICE_SHORTCUT_SCRIPT")
@@ -190,9 +208,7 @@ func (m MatrixConfig) validate() error {
 	)
 }
 
-// requireField returns an "is required" error if v is empty. Intended for
-// use with errors.Join so that validate() reports all missing fields at once.
-func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) PiConfig {
+func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration) PiConfig {
 	sessionDir := env.sessionDir()
 	ephemeral := env.bool("BARNABY_PI_EPHEMERAL")
 
@@ -204,16 +220,15 @@ func loadPiConfig(env envReader, workingDir string, idleTimeout time.Duration, s
 		Model:         env.or("BARNABY_PI_MODEL", "deepseek/deepseek-flash-latest"),
 		WorkingDir:    workingDir,
 		IdleTimeout:   idleTimeout,
-		SystemPrompt:  loadSoul(env),
-		Skills:        skills,
+		SystemPrompt:  strings.TrimRight(loadSoul(env), "\n") + "\n\n",
 		Ephemeral:     ephemeral,
 		CompactOnIdle: ephemeral || env.bool("BARNABY_PI_COMPACT_ON_IDLE"),
 		DefaultRoomID: env.str("BARNABY_MATRIX_ROOM_ID"),
 	}
 }
 
-func loadBackgroundPiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) (PiConfig, error) {
-	cfg := loadPiConfig(env, workingDir, idleTimeout, skills)
+func loadBackgroundPiConfig(env envReader, cfg PiConfig) (PiConfig, error) {
+	cfg.SystemPrompt += "\n\n" + backgroundSystemPrompt
 	// A trigger can use the same session for fallback, but never needs it on disk.
 	cfg.BinaryArgs = append(cfg.BinaryArgs, "--no-session")
 	cfg.Ephemeral = false
@@ -237,15 +252,26 @@ func loadBackgroundPiConfig(env envReader, workingDir string, idleTimeout time.D
 	return cfg, nil
 }
 
-func loadVoicePiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) PiConfig {
-	cfg := loadPiConfig(env, workingDir, idleTimeout, skills)
+func loadVoicePiConfig(env envReader, cfg PiConfig) (PiConfig, error) {
 	cfg.SessionDir = filepath.Join(cfg.StateDir, "voice")
+	cfg.SystemPrompt += "\n\n" + voiceSystemPrompt
 
-	return cfg
+	if path := env.str("BARNABY_VOICE_PROMPT_FILE"); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return PiConfig{}, fmt.Errorf("BARNABY_VOICE_PROMPT_FILE: %w", err)
+		}
+
+		if prompt := strings.TrimSpace(string(data)); prompt != "" {
+			cfg.SystemPrompt += "\n\n" + prompt
+		}
+	}
+
+	return cfg, nil
 }
 
-func loadMCPPiConfig(env envReader, workingDir string, idleTimeout time.Duration, skills []string) PiConfig {
-	cfg := loadPiConfig(env, workingDir, idleTimeout, skills)
+func loadMCPPiConfig(env envReader, cfg PiConfig) PiConfig {
+	cfg.SystemPrompt += "\n\n" + mcpSystemPrompt
 	cfg.Ephemeral = false
 	cfg.SessionDir = env.or("BARNABY_MCP_SESSION_DIR", filepath.Join(os.TempDir(), "barnaby-mcp"))
 	// The MCP worker selects each request's session explicitly with
@@ -256,6 +282,8 @@ func loadMCPPiConfig(env envReader, workingDir string, idleTimeout time.Duration
 	return cfg
 }
 
+// requireField returns an "is required" error if v is empty. Intended for
+// use with errors.Join so that validate() reports all missing fields at once.
 func requireField(v, name string) error {
 	if v == "" {
 		return fmt.Errorf("%s is required", name)
@@ -291,6 +319,20 @@ func (e envReader) or(key, fallback string) string {
 // list parses a comma-separated value, trimming whitespace and dropping empties.
 func (e envReader) list(key string) []string {
 	return parseCommaSeparated(e.getenv(key))
+}
+
+// A typo must not silently enable tools.
+func (e envReader) chatOnly() (bool, error) {
+	if e.bool("BARNABY_CHAT_ONLY") {
+		return true, nil
+	}
+
+	switch strings.ToLower(e.str("BARNABY_CHAT_ONLY")) {
+	case "", "0", "false", "no":
+		return false, nil
+	default:
+		return false, errors.New("BARNABY_CHAT_ONLY must be a boolean")
+	}
 }
 
 // bool interprets "1", "true", "yes" (case-insensitive) as true.

@@ -35,7 +35,6 @@ type appMatrix interface {
 	ResetConversation(ctx context.Context, conversationID string)
 	OwnIdentity(ctx context.Context, conversationID string) (name, userID string)
 	JoinedRoomIDs(ctx context.Context) []string
-	SystemPromptExtra() string
 }
 
 // extractReaction finds standalone or line-trailing <react> control tags,
@@ -108,6 +107,7 @@ func extractSendTo(text string) (string, string) {
 
 // App orchestrates command handling, inbox enqueueing, and file extraction.
 type App struct {
+	chatOnly            bool
 	matrix              appMatrix
 	worker              *Worker
 	backgroundWorker    *Worker
@@ -186,14 +186,26 @@ func (a *App) handleHelp(ctx context.Context, msg matrix.Message) {
 		"  !help    — Show this help message\n" +
 		"  !restart — Kill the current session and start fresh\n" +
 		"  !stop    — Abort the currently running agent turn\n" +
-		"  !compact — Compact conversation context to reduce token usage\n" +
-		"  !skills  — List loaded skills\n" +
-		"  !background-stop — Abort the active background task\n" +
-		"  !background-restart — Restart the background session\n" +
-		"  !voice-stop — Abort the active voice turn\n" +
-		"  !voice-restart — Restart the voice session\n" +
-		"  !voice-compact — Compact the voice session\n" +
-		"  !mcp-stop — Abort the active MCP request"
+		"  !compact — Compact conversation context to reduce token usage"
+	if len(a.worker.piCfg.Skills) > 0 {
+		help += "\n  !skills  — List loaded skills"
+	}
+
+	if a.backgroundWorker != nil {
+		help += "\n  !background-stop — Abort the active background task\n" +
+			"  !background-restart — Restart the background session"
+	}
+
+	if a.voiceService != nil {
+		help += "\n  !voice-stop — Abort the active voice turn\n" +
+			"  !voice-restart — Restart the voice session\n" +
+			"  !voice-compact — Compact the voice session"
+	}
+
+	if a.mcpWorker != nil {
+		help += "\n  !mcp-stop — Abort the active MCP request"
+	}
+
 	a.matrix.SendMessage(ctx, msg.ConversationID, help, "")
 }
 
@@ -614,19 +626,28 @@ func (a *App) uploadVoiceFiles(ctx context.Context, roomID string, filePaths []s
 	return sentFiles, len(sentFiles) == len(filePaths)
 }
 
-// sendReplyWithFiles extracts <sendfile> tags, uploads each file, and sends
-// the final text reply. reportFileErrors controls whether upload failures are
-// included in that reply; background infrastructure failures remain log-only.
-func (a *App) sendReplyWithFiles(
-	ctx context.Context,
-	conversationID, reply, replyToID string,
-	reportFileErrors, background bool,
-) {
+func (a *App) sendReply(ctx context.Context, item Inbox, currentRoom, reply string, progress *progressReporter, background bool) {
+	text, target := extractSendTo(reply)
+
+	cleanReply, filePaths := extractSendFiles(text)
+	if a.chatOnly {
+		target, filePaths = "", nil
+	} else if target != "" {
+		target = a.resolveRoomID(ctx, target)
+	}
+
+	conversationID, replyToID := replyDestination(currentRoom, item.ConversationID, item.ReplyTo, target)
+	if ctx.Err() != nil {
+		slog.Info("worker: cancelled item dropped before reply", "source", item.Source)
+
+		return
+	}
+
+	progress.finish(ctx, progressDoneLabel(currentRoom, conversationID))
 	slog.Info("sending reply", "conversation", conversationID, "len", len(reply))
 	slog.Debug("outgoing reply content", "conversation", conversationID, "content", reply)
 
-	cleanReply, filePaths := extractSendFiles(reply)
-	sentFiles, fileErrors := a.sendFiles(ctx, conversationID, filePaths, reportFileErrors)
+	sentFiles, fileErrors := a.sendFiles(ctx, conversationID, filePaths, !background)
 	a.recordAgentActivity(ctx, conversationID, "", sentFiles)
 
 	cleanReply += fileErrors
@@ -722,14 +743,4 @@ func (a *App) resolveRoomID(ctx context.Context, roomID string) string {
 	}
 
 	return roomID
-}
-
-// systemPrompt returns the full system prompt including Matrix-specific context.
-func (a *App) systemPrompt(basePrompt string) string {
-	extra := a.matrix.SystemPromptExtra()
-	if extra == "" {
-		return basePrompt
-	}
-
-	return strings.TrimRight(basePrompt, "\n") + "\n\n" + extra
 }

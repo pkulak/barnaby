@@ -119,7 +119,7 @@ func TestApp_GroupTrigger_ScriptSeesHistory(t *testing.T) {
 
 	ctx := t.Context()
 	app.HandleMessage(ctx, groupMessage("Gwen", "Who is cooking tonight?"))
-	app.sendReplyWithFiles(ctx, familyRoom, "Phil is.<sendfile>/tmp/menu.pdf</sendfile>", "", false, false)
+	app.sendReply(ctx, Inbox{}, familyRoom, "Phil is.<sendfile>/tmp/menu.pdf</sendfile>", nil, false)
 	app.sendReaction(ctx, familyRoom, reactionRequest{messageID: "$gwen", emoji: "👍"})
 	app.HandleMessage(ctx, groupMessage("Phil", "Thanks!"))
 

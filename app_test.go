@@ -19,17 +19,16 @@ const (
 
 // mockMatrix records Matrix calls for testing.
 type mockMatrix struct {
-	mu                    sync.Mutex
-	sentMessages          []sentMessage
-	sentFiles             []sentFile
-	typingCalls           []typingCall
-	resetCalls            []string
-	reactions             []reactionCall
-	edits                 []sentEdit
-	redactions            []string
-	systemPromptExtraText string
-	sendFileErr           error
-	joinedRooms           []string
+	mu           sync.Mutex
+	sentMessages []sentMessage
+	sentFiles    []sentFile
+	typingCalls  []typingCall
+	resetCalls   []string
+	reactions    []reactionCall
+	edits        []sentEdit
+	redactions   []string
+	sendFileErr  error
+	joinedRooms  []string
 }
 
 type sentMessage struct {
@@ -123,10 +122,6 @@ func (m *mockMatrix) OwnIdentity(context.Context, string) (string, string) {
 
 func (m *mockMatrix) JoinedRoomIDs(_ context.Context) []string {
 	return m.joinedRooms
-}
-
-func (m *mockMatrix) SystemPromptExtra() string {
-	return m.systemPromptExtraText
 }
 
 // newTestApp creates a mock Matrix client and App wired together for testing.
@@ -252,7 +247,7 @@ func TestExtractSendTo(t *testing.T) {
 	}
 }
 
-func TestSendReplyWithFilesReportsFailuresOnlyForChat(t *testing.T) {
+func TestSendReplyReportsFailuresOnlyForChat(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -268,7 +263,7 @@ func TestSendReplyWithFilesReportsFailuresOnlyForChat(t *testing.T) {
 
 			matrixClient := &mockMatrix{sendFileErr: errors.New("upload failed")}
 			app := newTestAppWithMatrix(t, matrixClient)
-			app.sendReplyWithFiles(t.Context(), testRoom, "Report\n<sendfile>/tmp/report.txt</sendfile>", "", tc.reportErrors, false)
+			app.sendReply(t.Context(), Inbox{}, testRoom, "Report\n<sendfile>/tmp/report.txt</sendfile>", nil, !tc.reportErrors)
 
 			matrixClient.mu.Lock()
 			defer matrixClient.mu.Unlock()
@@ -302,7 +297,7 @@ func TestApp_Commands(t *testing.T) {
 		{"compact no session", "!compact", []string{"No active session"}, false},
 		{"compact trailing whitespace", "!compact ", []string{"No active session"}, false},
 		{"help trailing newline", "!help\n", []string{"!help", "!restart"}, false},
-		{"help", "!help", []string{"!help", "!restart", "!stop", "!compact", "!skills", "!background-stop", "!background-restart", "!voice-stop", "!voice-restart", "!voice-compact", "!mcp-stop"}, false},
+		{"help", "!help", []string{"!help", "!restart", "!stop", "!compact"}, false},
 		{"restart", "!restart", []string{"Session restarted"}, true},
 		{"skills", "!skills", []string{"No skills loaded"}, false},
 	}
@@ -692,61 +687,20 @@ func TestInbox_ConversationID(t *testing.T) {
 	}
 }
 
-func TestConfigureWorkerPrompts_VoicePrompt(t *testing.T) {
+func TestHelpListsEnabledCommands(t *testing.T) {
 	t.Parallel()
 
-	app := newTestAppWithMatrix(t, &mockMatrix{systemPromptExtraText: "Matrix room context."})
-	inbox := app.worker.inbox
+	app, mb := newTestApp(t)
+	sendCommand(app, "!help")
+	app.worker.piCfg.Skills = []string{"weather"}
+	app.SetBackgroundWorker(&Worker{})
+	app.SetVoice(&Worker{}, &VoiceService{})
+	app.SetMCPWorker(&Worker{})
+	sendCommand(app, "!help")
 
-	for _, tc := range []struct {
-		name        string
-		voicePrompt string
-		want        string
-	}{
-		{"with voice prompt", "Speak softly.", "Soul\n\nMatrix room context.\n\n" + voiceSystemPrompt + "\n\nSpeak softly."},
-		{"without voice prompt", "", "Soul\n\nMatrix room context.\n\n" + voiceSystemPrompt},
-	} {
-		chat := NewWorker(inbox, PiConfig{SystemPrompt: "Soul"})
-		background := NewBackgroundWorker(inbox, PiConfig{SystemPrompt: "Soul"}, "")
-		voice := NewVoiceWorker(inbox, PiConfig{SystemPrompt: "Soul"})
-
-		configureWorkerPrompts(app, tc.voicePrompt, chat, background, voice, nil)
-
-		if voice.piCfg.SystemPrompt != tc.want {
-			t.Errorf("%s: voice prompt = %q, want %q", tc.name, voice.piCfg.SystemPrompt, tc.want)
+	for _, command := range []string{"!skills", "!background-stop", "!background-restart", "!voice-stop", "!voice-restart", "!voice-compact", "!mcp-stop"} {
+		if strings.Contains(mb.sentMessages[0].text, command) || !strings.Contains(mb.sentMessages[1].text, command) {
+			t.Errorf("unexpected help for %s", command)
 		}
-
-		if chat.piCfg.SystemPrompt != "Soul\n\nMatrix room context." {
-			t.Errorf("%s: chat prompt = %q", tc.name, chat.piCfg.SystemPrompt)
-		}
-
-		if want := "Soul\n\nMatrix room context.\n\n" + backgroundSystemPrompt; background.piCfg.SystemPrompt != want {
-			t.Errorf("%s: background prompt = %q, want %q", tc.name, background.piCfg.SystemPrompt, want)
-		}
-	}
-}
-
-func TestApp_SystemPrompt(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name  string
-		extra string
-		want  string
-	}{
-		{"with extra", "Matrix room context.", "Base prompt\n\nMatrix room context."},
-		{"no extra", "", "Base prompt"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			app := newTestAppWithMatrix(t, &mockMatrix{systemPromptExtraText: tc.extra})
-
-			if got := app.systemPrompt("Base prompt"); got != tc.want {
-				t.Errorf("systemPrompt = %q, want %q", got, tc.want)
-			}
-		})
 	}
 }

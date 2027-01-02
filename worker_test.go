@@ -206,6 +206,38 @@ func TestResolveConversationID(t *testing.T) {
 
 // processPrompt with a pi reply containing <send-to> routes the message to
 // the specified room and strips the tag.
+func TestChatOnlyReplies(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newFakePiWorker(t)
+	mb := &mockMatrix{}
+	w.SetMatrix(mb)
+
+	db := newTestDB(ctx, t)
+	app := NewApp(mb, w, newTestInboxWithDB(ctx, t, db), db)
+	app.chatOnly = true
+	w.SetApp(app)
+	app.outbox.Put(ctx, reactionSourceRoom, "$event-1", "hello")
+
+	for _, content := range []string{"reaction-send-to-test", "mcp-image-test"} {
+		w.processPrompt(ctx, Inbox{Source: sourceUser, Content: content, ConversationID: reactionSourceRoom})
+	}
+
+	mb.mu.Lock()
+	defer mb.mu.Unlock()
+
+	if len(mb.sentFiles) != 0 || len(mb.reactions) != 1 || len(mb.sentMessages) != 2 {
+		t.Fatalf("files=%v reactions=%v messages=%v", mb.sentFiles, mb.reactions, mb.sentMessages)
+	}
+
+	for _, msg := range mb.sentMessages {
+		if msg.conversationID != reactionSourceRoom || strings.Contains(msg.text, "<send") {
+			t.Errorf("unexpected chat-only reply: %+v", msg)
+		}
+	}
+}
+
 func TestWorker_ProcessPrompt_SendTo(t *testing.T) {
 	t.Parallel()
 

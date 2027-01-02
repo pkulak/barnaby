@@ -36,6 +36,17 @@ func (a *testAttachments) ResolveAttachment(_ context.Context, ref string) (id.R
 	return a.room, a.event, nil
 }
 
+func TestAttachmentWithoutStore(t *testing.T) {
+	t.Parallel()
+
+	msg := &event.MessageEventContent{MsgType: event.MsgImage, Body: "Our vacation", FileName: "beach.jpg"}
+
+	got := (&Backend{}).attachmentText(t.Context(), &event.Event{}, msg)
+	if got != "[attachment unavailable] Our vacation" {
+		t.Errorf("attachment text = %q", got)
+	}
+}
+
 func TestAttachmentOnDemand(t *testing.T) {
 	t.Parallel()
 

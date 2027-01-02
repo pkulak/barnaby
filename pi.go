@@ -70,11 +70,6 @@ func StartPi(cfg PiConfig, roomID string, fresh bool) (*PiProcess, error) {
 		return nil, fmt.Errorf("writing room ID file: %w", err)
 	}
 
-	// Create the trigger FIFO so external processes can write to it immediately.
-	if err := ensureFIFO(TriggerPipePath(stateDir)); err != nil {
-		return nil, fmt.Errorf("creating trigger FIFO: %w", err)
-	}
-
 	extension, err := writeRoomContextExtension(stateDir)
 	if err != nil {
 		return nil, err
@@ -225,7 +220,12 @@ func buildPiArgs(cfg PiConfig, fresh bool, extension string) []string {
 	}
 
 	if cfg.SystemPrompt != "" {
-		args = append(args, "--append-system-prompt", cfg.SystemPrompt)
+		flag := "--append-system-prompt"
+		if cfg.ReplaceSystemPrompt {
+			flag = "--system-prompt"
+		}
+
+		args = append(args, flag, cfg.SystemPrompt)
 	}
 
 	for _, skill := range cfg.Skills {

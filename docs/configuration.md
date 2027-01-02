@@ -25,6 +25,7 @@ Send these as plain text messages in any Matrix room or DM with the bot:
 
 | Variable | Default | Description |
 |---|---|---|
+| `BARNABY_CHAT_ONLY` | `false` | Restrict Barnaby to Matrix text replies and reactions in the source room. Group triggers, session history and `BARNABY_SOUL_FILE` still work. Disables tools, skills, file transfers, reminders, background triggers, voice and MCP. |
 | `BARNABY_PI_BINARY` | `pi` | Path to the pi binary |
 | `BARNABY_PI_SESSION_DIR` | `/var/lib/barnaby/sessions` | Session data directory |
 | `BARNABY_PI_WORKING_DIR` | `/var/lib/barnaby` | Working directory for pi |

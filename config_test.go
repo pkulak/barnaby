@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,86 @@ func baseMatrixEnv() map[string]string {
 		"BARNABY_MATRIX_HOMESERVER":   "https://matrix.example.com",
 		"BARNABY_MATRIX_USER_ID":      "@bot:example.com",
 		"BARNABY_MATRIX_ACCESS_TOKEN": "syt_test_token",
+	}
+}
+
+func TestChatOnly(t *testing.T) {
+	t.Parallel()
+
+	env := baseMatrixEnv()
+	env["BARNABY_CHAT_ONLY"] = "1"
+	env["BARNABY_PI_SESSION_DIR"] = t.TempDir()
+	env["BARNABY_PI_SKILLS_DIR"] = t.TempDir()
+	writeTestSkill(t, env["BARNABY_PI_SKILLS_DIR"], "weather", "---\nname: weather\n---\n")
+	env["BARNABY_HTTP_LISTEN"] = ":8080"
+
+	env["BARNABY_SOUL_FILE"] = filepath.Join(t.TempDir(), "soul.md")
+	if err := os.WriteFile(env["BARNABY_SOUL_FILE"], []byte("Answer support questions."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := loadConfig(testEnv(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	db := newTestDB(ctx, t)
+
+	svc, err := wireServices(ctx, cfg, db, newTestInboxWithDB(ctx, t, db))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if svc.backgroundWorker != nil || svc.voiceService != nil || !svc.worker.app.chatOnly || len(cfg.Pi.Skills) != 0 {
+		t.Fatal("expected a chat-only app without extra services or skills")
+	}
+
+	checkChatOnlyPi(t, svc.worker.piCfg)
+}
+
+func checkChatOnlyPi(t *testing.T, pi PiConfig) {
+	t.Helper()
+
+	if !strings.Contains(pi.SystemPrompt, "Answer support questions.") || !strings.Contains(pi.SystemPrompt, "<react") {
+		t.Fatal("missing soul or reaction instructions")
+	}
+
+	args := buildPiArgs(pi, false, "room-context.ts")
+	for _, flag := range []string{"--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files", "--system-prompt", "room-context.ts", "--continue"} {
+		if !slices.Contains(args, flag) {
+			t.Errorf("missing %s", flag)
+		}
+	}
+}
+
+func TestInvalidChatOnly(t *testing.T) {
+	t.Parallel()
+
+	env := baseMatrixEnv()
+
+	env["BARNABY_CHAT_ONLY"] = "ture"
+	if _, err := loadConfig(testEnv(env)); err == nil {
+		t.Fatal("accepted invalid chat-only setting")
+	}
+}
+
+func TestWorkerPrompts(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadConfig(testEnv(baseMatrixEnv()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chat := strings.TrimRight(defaultSoul, "\n") + "\n\n" + matrixSystemPromptExtra
+	if cfg.Pi.SystemPrompt != chat || cfg.BackgroundPi.SystemPrompt != chat+"\n\n"+backgroundSystemPrompt {
+		t.Fatal("unexpected chat or background prompt")
+	}
+
+	voice := chat + "\n\n" + voiceSystemPrompt
+	if cfg.VoicePi.SystemPrompt != voice {
+		t.Fatal("unexpected voice prompt")
 	}
 }
 
@@ -177,8 +258,12 @@ func TestLoadConfig_VoicePromptFile(t *testing.T) {
 	env["BARNABY_VOICE_PROMPT_FILE"] = path
 
 	cfg, err := loadConfig(testEnv(env))
-	if err != nil || cfg.HTTP.VoicePrompt != "Speak softly." {
-		t.Errorf("VoicePrompt = %q, err = %v; want %q", cfg.HTTP.VoicePrompt, err, "Speak softly.")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.HasSuffix(cfg.VoicePi.SystemPrompt, voiceSystemPrompt+"\n\nSpeak softly.") {
+		t.Error("voice prompt file was not appended to the voice instructions")
 	}
 
 	env["BARNABY_VOICE_PROMPT_FILE"] = filepath.Join(t.TempDir(), "missing.txt")

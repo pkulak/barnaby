@@ -622,21 +622,7 @@ func (w *Worker) processPrompt(ctx context.Context, item Inbox) bool {
 		return false
 	}
 
-	reply, targetRoom := extractSendTo(reply)
-	if targetRoom != "" {
-		targetRoom = w.app.resolveRoomID(ctx, targetRoom)
-	}
-
-	replyRoom, replyToID := replyDestination(convID, item.ConversationID, item.ReplyTo, targetRoom)
-
-	if ctx.Err() != nil {
-		slog.Info("worker: cancelled item dropped before reply", "source", item.Source)
-
-		return false
-	}
-
-	progress.finish(ctx, progressDoneLabel(convID, replyRoom))
-	w.app.sendReplyWithFiles(ctx, replyRoom, reply, replyToID, !w.background, w.background)
+	w.app.sendReply(ctx, item, convID, reply, progress, w.background)
 
 	return false
 }

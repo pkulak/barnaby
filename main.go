@@ -116,7 +116,7 @@ func runServices(ctx context.Context, svc services, cancel context.CancelFunc) i
 	setupShutdown(b, cancel)
 
 	workerDone := spawnWorker(ctx, svc.worker)
-	backgroundDone := spawnWorker(ctx, svc.backgroundWorker)
+	backgroundDone := spawnOptionalWorker(ctx, svc.backgroundWorker)
 	voiceWorkerDone := spawnOptionalWorker(ctx, svc.voiceWorker)
 	mcpWorkerDone := spawnOptionalWorker(ctx, svc.mcpWorker)
 
@@ -147,7 +147,10 @@ func runServices(ctx context.Context, svc services, cancel context.CancelFunc) i
 	}
 
 	<-workerDone
-	<-backgroundDone
+
+	if backgroundDone != nil {
+		<-backgroundDone
+	}
 
 	if voiceWorkerDone != nil {
 		<-voiceWorkerDone
@@ -228,14 +231,17 @@ func wireServices(
 	inbox *InboxStore,
 ) (services, error) {
 	// Phase 1: create objects with nil cross-references.
-	svc := services{
-		worker:           NewWorker(inbox, cfg.Pi),
-		backgroundWorker: NewBackgroundWorker(inbox, cfg.BackgroundPi, defaultTriggerPrompt),
+	svc := services{worker: NewWorker(inbox, cfg.Pi)}
+
+	var attachments matrix.AttachmentStore
+	if !cfg.ChatOnly {
+		attachments = inbox.queries
+		svc.backgroundWorker = NewBackgroundWorker(inbox, cfg.BackgroundPi, defaultTriggerPrompt)
 	}
 
 	var app *App
 
-	b, err := createMatrixBackend(cfg, inbox.queries,
+	b, err := createMatrixBackend(cfg, attachments,
 		func(ctx context.Context, msg matrix.Message) { app.HandleMessage(ctx, msg) },
 		func(_ string) { svc.worker.Restart(ctx) },
 	)
@@ -247,6 +253,7 @@ func wireServices(
 
 	// Phase 2: wire cross-references.
 	app = NewApp(b, svc.worker, inbox, db)
+	app.chatOnly = cfg.ChatOnly
 	app.SetBackgroundWorker(svc.backgroundWorker)
 	wireHTTPServices(cfg, inbox, app, &svc)
 
@@ -262,11 +269,11 @@ func wireServices(
 		return services{}, err
 	}
 
-	configureWorkerPrompts(app, cfg.HTTP.VoicePrompt, svc.worker, svc.backgroundWorker, svc.voiceWorker, svc.mcpWorker)
+	if svc.backgroundWorker != nil {
+		go reminderLoop(ctx, svc.backgroundWorker)
 
-	go reminderLoop(ctx, svc.backgroundWorker)
-
-	startTriggerPipe(ctx, svc.backgroundWorker, cfg.Pi.StateDir)
+		startTriggerPipe(ctx, svc.backgroundWorker, cfg.Pi.StateDir)
+	}
 
 	for _, worker := range workers {
 		if worker != nil {
@@ -307,24 +314,6 @@ func wireWorker(worker *Worker, app *App, backend workerMatrix) {
 
 	worker.SetApp(app)
 	worker.SetMatrix(backend)
-}
-
-func configureWorkerPrompts(app *App, voicePrompt string, worker, backgroundWorker, voiceWorker, mcpWorker *Worker) {
-	worker.piCfg.SystemPrompt = app.systemPrompt(worker.piCfg.SystemPrompt)
-
-	backgroundWorker.piCfg.SystemPrompt = strings.TrimRight(app.systemPrompt(backgroundWorker.piCfg.SystemPrompt), "\n") + "\n\n" + backgroundSystemPrompt
-	if voiceWorker != nil {
-		prompt := strings.TrimRight(app.systemPrompt(voiceWorker.piCfg.SystemPrompt), "\n") + "\n\n" + voiceSystemPrompt
-		if voicePrompt != "" {
-			prompt += "\n\n" + voicePrompt
-		}
-
-		voiceWorker.piCfg.SystemPrompt = prompt
-	}
-
-	if mcpWorker != nil {
-		mcpWorker.piCfg.SystemPrompt = strings.TrimRight(app.systemPrompt(mcpWorker.piCfg.SystemPrompt), "\n") + "\n\n" + mcpSystemPrompt
-	}
 }
 
 // spawnWorker runs the worker loop in a goroutine and returns a channel

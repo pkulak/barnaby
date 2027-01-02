@@ -17,7 +17,7 @@ func TestApp_BackgroundReplyIsRecordedAsRoomContext(t *testing.T) {
 	app, _ := newTestApp(t)
 	ctx := t.Context()
 
-	app.sendReplyWithFiles(ctx, testRoom, "The backup failed.<sendfile>/tmp/photo.jpg</sendfile>", "", false, true)
+	app.sendReply(ctx, Inbox{}, testRoom, "The backup failed.<sendfile>/tmp/photo.jpg</sendfile>", nil, true)
 
 	item, err := app.inbox.DequeueChat(ctx)
 	if err != nil {
@@ -45,7 +45,7 @@ func TestApp_AddressedMessageHasNoRoomContextPrefix(t *testing.T) {
 	app, _ := newTestApp(t)
 	ctx := t.Context()
 
-	app.sendReplyWithFiles(ctx, testRoom, "The backup failed.", "", false, true)
+	app.sendReply(ctx, Inbox{}, testRoom, "The backup failed.", nil, true)
 	app.HandleMessage(ctx, matrixMessage("Why?", true))
 
 	recorded, err := app.inbox.DequeueChat(ctx)
